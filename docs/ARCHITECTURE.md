@@ -33,7 +33,7 @@ All menu bar reads avoid launching a browser:
 ## Scheduling & Reconciliation Rules (Asia/Kolkata IST)
 
 - **Regular gym (Mon–Thu):** Previous evening `20:00–23:59` (including Sunday evening for Monday) or morning fallback `06:00–11:30`. Enforces the portal's ≥ 4h advance notice requirement.
-- **Weekend planning (separate key from Thursday gym):** Wednesday evening `20:00–23:59`, fallback Thursday `06:00–23:59` and Friday `06:00–11:30`. Automatically suppressed when an active multi-day pass (`Working Day Pass`, `Weekend Pass`, or `Holiday Pass` spanning into Sunday) exists on the portal.
+- **Weekend planning (separate key from Thursday gym):** Wednesday evening `20:00–23:59`, fallback Thursday `06:00–23:59` and Friday `06:00–11:30`. Automatically suppressed when an active multi-day pass (`Working Day Pass`, `Weekend Pass`, or `Holiday Pass` spanning into Sunday) exists on the portal. Explicit user `going_home` decisions persist independently of whether a home pass has been created yet; cancelling the pass builder never reverts the saved decision. `ipc.py` exposes `source_display`, `has_active_home_pass`, and `needs_home_pass` so the UI distinguishes travel intent from an active portal pass and uses human-readable wording.
 - **Conditional Friday gym:** Prompted only when weekend decision is `staying` and no blocking pass overlaps `15:40–21:29`. Re-opened automatically if a previously submitted or detected home pass is cancelled or rejected.
 - **Short Friday passes:** Daytime passes ending Friday (e.g., `08:00–18:00`) do not suppress weekend planning, though they still block overlapping Friday gym hours.
 - **Saturday & Sunday gym:** Always manual.
@@ -75,5 +75,7 @@ Both the menu bar app (`BackendBridge`) and the scheduled `LaunchAgent` execute 
 ## Native Liquid Glass & Compatibility
 
 - Uses `#available(macOS 26.0, *)` `Glass.regular.tint(_:)`, `.interactive()`, and `GlassEffectContainer` placed in `.background` behind ticket typography so text remains crisp and never occluded.
-- Outer AppKit windows set `isOpaque = false` and `backgroundColor = .clear` over `NSVisualEffectView` (`.popover`, `.behindWindow`).
+- Floating AppKit windows use `isOpaque = false`, `backgroundColor = .clear`, and a continuous 16pt rounded `NSVisualEffectView` container (`.popover`, `.behindWindow`) so all four outer corners match macOS curvature without square titlebar bleed.
+- Installs a standard AppKit main menu (`Application`, `Edit`, `Window`) in both menu bar and standalone `--dialog` modes so `⌘A`, `⌘C`, `⌘V`, `⌘X`, `⌘Z`, `⇧⌘Z`, and responder-chain focus traversal work natively.
+- Dry-run verification uses a unified `dry_run` feedback style (`checkmark.shield`, cool sage glass tint) distinct from live `success` submission confirmation.
 - Falls back to `.ultraThinMaterial` on macOS 13–15 and respects `Reduce Transparency`, `Reduce Motion`, VoiceOver, and keyboard navigation.

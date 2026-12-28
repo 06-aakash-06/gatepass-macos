@@ -142,14 +142,40 @@ Example sanitized configuration templates are provided in [`examples/`](examples
 .venv/bin/python3 -m unittest discover -s tests -v
 ```
 
-**Verified result:** `31` offline unit tests passing, covering:
+Unit tests cover (offline, synthetic fixtures only — no live portal calls):
 - Mon–Thu & Sunday-evening gym scheduling, Sat/Sun exclusion, and month/year boundaries.
-- Conditional Friday gym, Wednesday weekend planning, Thu/Fri fallbacks, and persistence across restarts.
+- Conditional Friday gym, Wednesday weekend planning, Thu/Fri fallbacks, weekend decision independence (cancelling builder never reverts `going_home`), `going_home_later`, rollover isolation, and human-readable source labels.
 - Manual daily & multi-day home pass detection, short Friday pass filtering, cancelled/rejected reopening, and unknown status handling.
 - 4-hour advance cutoff, 60-minute prompt deferral, notification throttling, `flock` concurrency lock, uncertain submission handling, and V1 `history.json` migration.
-- Table parsing (including `Holiday Pass` sub-types), Next.js Flight response parsing, cookie/header error redaction, V3 settings validation, and JSON IPC auth freshness.
+- Table parsing (including `Holiday Pass` sub-types), Next.js Flight response parsing, cookie/header error redaction, V3 settings validation, portable workspace config precedence, and JSON IPC auth freshness.
 
-No live portal requests are made in unit tests or CI. Desktop-composited WindowServer Liquid Glass refraction and live POST submission require manual verification in an authorized desktop session.
+No live portal requests are made in unit tests or CI. Desktop-composited WindowServer Liquid Glass refraction, live LaunchAgent popups, and live POST submission require manual verification in an authorized desktop session.
+
+## Operational Controls
+
+```bash
+# Launch menu bar app from canonical workspace
+open Gatepass.app
+
+# View or change current weekend decision (e.g. Going Home without creating a pass)
+.venv/bin/python3 outpass.py --set-weekend 2027-01-01 going_home
+.venv/bin/python3 outpass.py --set-weekend 2027-01-01 staying
+.venv/bin/python3 outpass.py --set-weekend 2027-01-01 unknown
+
+# Reset an explicit gym skip
+.venv/bin/python3 outpass.py --reset-gym 2026-12-28
+
+# Pause / resume prompts without unloading LaunchAgent
+.venv/bin/python3 outpass.py --set-paused true
+.venv/bin/python3 outpass.py --set-paused false
+
+# Check, stop, or start LaunchAgent (ensure --dry-run remains set until live use is authorized)
+.venv/bin/python3 outpass.py --scheduler-status
+.venv/bin/python3 outpass.py --scheduler-stop
+.venv/bin/python3 outpass.py --scheduler-start
+```
+
+To **disable automation immediately**: run `.venv/bin/python3 outpass.py --scheduler-stop` and `.venv/bin/python3 outpass.py --set-paused true`. Local migration backups remain outside Git at `~/.gatepass-migration-backup-20261228` and version backups inside `backups/` (gitignored).
 
 ---
 

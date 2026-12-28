@@ -2,6 +2,15 @@
 
 > Historical versions **V1.0.0** through **V4.0.0** were imported retrospectively into this repository from preserved local backups using current commit timestamps. No historical dates or intermediate commits were fabricated.
 
+## v5.1.0 — Final Stabilization & Release Freeze (Release Candidate)
+- **Weekend decision independence:** Selecting `Going Home` persists immediately before opening the pass builder, shows confirmation with **Build pass** and **Apply later** options, suppresses conditional Friday gym, and is never reverted if the builder is cancelled. Selecting `Staying in Hostel` shows an explicit save confirmation explaining Friday gym eligibility. Decisions are scoped per weekend and include human-readable source wording (e.g., `Set manually`, `Confirmed in planner`, `Detected on portal · Working Day Pass`).
+- **Native macOS editing shortcuts:** Installed a standard AppKit main menu (`Application`, `Edit`, `Window`) so `⌘A`, `⌘C`, `⌘V`, `⌘X`, `⌘Z`, `⇧⌘Z`, `Tab`/`⇧Tab`, and arrow navigation work natively via the responder chain across both menu bar windows and standalone `--dialog` windows.
+- **Persistent ticket stub & validation recovery:** Kept the review stub attached and visibly disabled while inputs are missing or invalid, re-enabling it automatically when fields become valid without reopening the builder. Preserved entered values when returning from Review and surfaced field-level errors adjacent to each input.
+- **Pass builder & 24-hour time entry:** Replaced stepper date pickers with compact graphical calendar popovers connected as a Departure → Return journey, and introduced an AppKit-backed `HH : MM` time entry control (`1540` → `15:40`, `0800` → `08:00`, auto-advance, paste/backspace/arrow support, `-- : --` blank home departure placeholder, zero silent coercion) across both the builder and Settings.
+- **Consistent window corners & result screens:** Unified floating windows with continuous 16pt rounded `NSVisualEffectView` containers so all four corners share matching macOS curvature. Unified dry-run verification styling (`kind="dry_run"`, `checkmark.shield`, cool sage tint) across Gym and custom pass workflows so dry-run results stay unmistakably distinct from live submissions.
+- **Same-day ticket dates:** Wallet tickets now render a single date (e.g., `Tue, 29 Dec`) when departure and return fall on the same day.
+- **Regression tests:** Added `tests/test_v51.py` covering weekend decision independence, builder cancellation, `going_home_later`, rollover isolation, human-readable IPC labels, isolated Skip/Later & Friday gym acceptance checks, overlap/lock/`needs_review` safeguards, auth failure redaction, and strict time validation.
+
 ## v5.0.0 — Glass Transit
 - Replaced V4's single-accent visual system with **chromatic Liquid Glass** ticket identities:
   - Gym: botanical chartreuse glass with deep forest ink (`#294B17`).
