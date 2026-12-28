@@ -1,11 +1,37 @@
 from __future__ import annotations
 
 from datetime import time, timedelta
+import json
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+LOCAL_WORKSPACE_CONFIG = Path.home() / ".config" / "gatepass" / "workspace.json"
+
+
+def resolve_launch_agent_label(
+    *,
+    env: dict[str, str] | None = None,
+    config_path: Path = LOCAL_WORKSPACE_CONFIG,
+) -> str:
+    """Resolve LaunchAgent label from env, local ~/.config/gatepass/workspace.json, or generic default."""
+    environ = env if env is not None else os.environ
+    env_label = environ.get("GATEPASS_LAUNCH_AGENT_LABEL", "").strip()
+    if env_label:
+        return env_label
+    if config_path.exists():
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                cfg_label = str(data.get("launch_agent_label", "")).strip()
+                if cfg_label:
+                    return cfg_label
+        except (OSError, json.JSONDecodeError):
+            pass
+    return "com.example.gatepass"
+
+
 BASE_URL = "https://hostelgatepass.ssn.edu.in"
 DASHBOARD_URL = f"{BASE_URL}/dashboard/request"
 SESSION_URL = f"{BASE_URL}/api/auth/session"
@@ -21,7 +47,7 @@ ERROR_LOG_PATH = BASE_DIR / "gatepass-error.log"
 APP_BUNDLE_PATH = BASE_DIR / "Gatepass.app"
 APP_BINARY_PATH = APP_BUNDLE_PATH / "Contents" / "MacOS" / "Gatepass"
 HOME_FORM_BIN = BASE_DIR / "bin" / "home-pass-form"
-LAUNCH_AGENT_LABEL = os.environ.get("GATEPASS_LAUNCH_AGENT_LABEL", "com.example.gatepass")
+LAUNCH_AGENT_LABEL = resolve_launch_agent_label()
 LAUNCH_AGENT_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
 
 IST = ZoneInfo("Asia/Kolkata")
