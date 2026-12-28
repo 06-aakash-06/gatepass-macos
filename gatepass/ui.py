@@ -6,6 +6,7 @@ from datetime import date, datetime, time
 from typing import Optional
 
 from .config import (
+    APP_BINARY_PATH,
     DEFAULT_HOME_PASS_TYPE,
     DEFAULT_HOME_PLACE,
     DEFAULT_HOME_PURPOSE,
@@ -14,6 +15,7 @@ from .config import (
     IST,
 )
 from .models import PassRequest
+from .settings import GatepassSettings, load_settings
 
 
 def _as_escape(text: str) -> str:
@@ -21,21 +23,96 @@ def _as_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-def notify(message: str, title: str = "SSN Gatepass") -> None:
+def notify(message: str, title: str = "SSN Gatepass", *, force: bool = False) -> None:
+    if not force:
+        try:
+            if not load_settings().notifications_enabled:
+                return
+        except Exception:
+            pass
     script = f'display notification "{_as_escape(message)}" with title "{_as_escape(title)}"'
     subprocess.run(["osascript", "-e", script], check=False)
 
 
-def prompt_gym_confirmation(target: date, dry_run: bool) -> str:
+def _run_native_dialog(args: list[str]) -> Optional[dict]:
+    """Run Gatepass.app in floating native dialog mode and decode JSON stdout."""
+    if not APP_BINARY_PATH.exists():
+        return None
+    res = subprocess.run([str(APP_BINARY_PATH), *args], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return {"action": "cancelled"}
+    raw = (res.stdout or "").strip()
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def show_feedback_dialog(title: str, message: str, *, kind: str = "info") -> None:
+    """Show native Gatepass feedback window (kind: 'success' | 'error' | 'warning' | 'info')."""
+    if APP_BINARY_PATH.exists():
+        _run_native_dialog(["--dialog", "feedback", "--kind", kind, "--title", title, "--message", message])
+    else:
+        notify(message, title=title)
+
+
+def show_auth_expired_dialog(message: str = "Your SSN Gatepass session has expired.") -> str:
+    """Returns 'login' or 'dismiss'."""
+    if APP_BINARY_PATH.exists():
+        data = _run_native_dialog(["--dialog", "auth-expired", "--message", message])
+        if data and data.get("action") == "login":
+            return "login"
+        return "dismiss"
+    notify(message)
+    return "dismiss"
+
+
+def prompt_gym_confirmation(
+    target: date,
+    dry_run: bool,
+    *,
+    settings: Optional[GatepassSettings] = None,
+    conditional: bool = False,
+) -> str:
     """Returns 'submit', 'skip', or 'later' (timeout/dismissed treated as 'later')."""
+    cfg = settings or load_settings()
+    if APP_BINARY_PATH.exists():
+        args = [
+            "--dialog",
+            "gym",
+            "--date",
+            target.isoformat(),
+            "--departure-time",
+            cfg.gym_departure_time,
+            "--return-time",
+            cfg.gym_return_time,
+            "--place",
+            cfg.gym_place,
+            "--purpose",
+            cfg.gym_purpose,
+        ]
+        if dry_run:
+            args.append("--dry-run")
+        if conditional:
+            args.append("--conditional")
+        data = _run_native_dialog(args)
+        action = (data or {}).get("action", "later")
+        if action in ("submit", "skip", "later"):
+            return action
+        return "later"
+
+    # Graceful fallback if Gatepass.app has not been built
     mode_line = "DRY RUN — Nothing will be submitted." if dry_run else "Create this gym outpass?"
     details = (
         f"Date: {target.strftime('%A, %d %B %Y')}\n"
-        "Pass Type: Evening Out Pass\n"
-        "Departure: 3:40 PM\n"
-        "Return: 9:29 PM\n"
-        "Destination: Kelambakkam\n"
-        "Purpose: Gym\n\n"
+        f"Pass Type: Evening Out Pass\n"
+        f"Departure: {cfg.gym_departure_time}\n"
+        f"Return: {cfg.gym_return_time}\n"
+        f"Destination: {cfg.gym_place}\n"
+        f"Purpose: {cfg.gym_purpose}\n\n"
         f"{mode_line}"
     )
     script = (
@@ -57,6 +134,16 @@ def prompt_gym_confirmation(target: date, dry_run: bool) -> str:
 
 def prompt_weekend_planning(friday: date, dry_run: bool) -> str:
     """Returns 'going_home', 'staying', or 'later' (timeout/dismissed treated as 'later')."""
+    if APP_BINARY_PATH.exists():
+        args = ["--dialog", "weekend", "--friday", friday.isoformat()]
+        if dry_run:
+            args.append("--dry-run")
+        data = _run_native_dialog(args)
+        action = (data or {}).get("action", "later")
+        if action in ("going_home", "staying", "later"):
+            return action
+        return "later"
+
     monday = friday.fromordinal(friday.toordinal() + 3)
     mode_line = "\n(DRY RUN mode)" if dry_run else ""
     details = (
@@ -84,56 +171,49 @@ def prompt_weekend_planning(friday: date, dry_run: bool) -> str:
 def prompt_home_pass_form(
     default_friday: date,
     dry_run: bool = True,
+    *,
+    settings: Optional[GatepassSettings] = None,
 ) -> Optional[PassRequest]:
-    """Launch native SwiftUI home pass form and return a validated PassRequest or None if cancelled."""
-    if not HOME_FORM_BIN.exists():
-        raise RuntimeError(
-            f"Native home pass form binary not found at {HOME_FORM_BIN}. "
-            "Build it with: swiftc -O macos/HomePassForm.swift -o bin/home-pass-form"
-        )
-
+    """Launch native Gatepass.app home pass form (fallback: bin/home-pass-form) and return PassRequest or None."""
+    cfg = settings or load_settings()
     default_monday = default_friday.fromordinal(default_friday.toordinal() + 3)
-    cmd = [
-        str(HOME_FORM_BIN),
+    common_args = [
         "--pass-type",
-        DEFAULT_HOME_PASS_TYPE,
+        cfg.default_home_pass_type or DEFAULT_HOME_PASS_TYPE,
         "--departure-date",
         default_friday.isoformat(),
         "--return-date",
         default_monday.isoformat(),
         "--return-time",
-        DEFAULT_HOME_RETURN_TIME,
+        cfg.default_home_return_time or DEFAULT_HOME_RETURN_TIME,
         "--place",
-        DEFAULT_HOME_PLACE,
+        cfg.default_home_place or DEFAULT_HOME_PLACE,
         "--purpose",
-        DEFAULT_HOME_PURPOSE,
+        cfg.default_home_purpose or DEFAULT_HOME_PURPOSE,
     ]
     if dry_run:
-        cmd.append("--dry-run")
+        common_args.append("--dry-run")
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.returncode != 0:
+    data: Optional[dict] = None
+    if APP_BINARY_PATH.exists():
+        data = _run_native_dialog(["--dialog", "home", *common_args])
+    elif HOME_FORM_BIN.exists():
+        res = subprocess.run([str(HOME_FORM_BIN), *common_args], capture_output=True, text=True, check=False)
+        if res.returncode == 0 and (res.stdout or "").strip():
+            data = json.loads(res.stdout.strip())
+    else:
+        raise RuntimeError(f"Native UI binary not found at {APP_BINARY_PATH} or {HOME_FORM_BIN}.")
+
+    if not data or data.get("action") != "submit":
         return None
 
-    raw = (res.stdout or "").strip()
-    if not raw:
-        return None
-
-    data = json.loads(raw)
-    if data.get("action") != "submit":
-        return None
-
-    dep_date = date.fromisoformat(data["departureDate"])
-    ret_date = date.fromisoformat(data["returnDate"])
-    dep_time = time.fromisoformat(data["departureTime"])
-    ret_time = time.fromisoformat(data["returnTime"])
     return PassRequest(
         pass_type=data["passType"],
         holiday_subtype=data.get("holidaySubtype") or None,
-        departure_date=dep_date,
-        departure_time=dep_time,
-        return_date=ret_date,
-        return_time=ret_time,
+        departure_date=date.fromisoformat(data["departureDate"]),
+        departure_time=time.fromisoformat(data["departureTime"]),
+        return_date=date.fromisoformat(data["returnDate"]),
+        return_time=time.fromisoformat(data["returnTime"]),
         place=data["place"],
         purpose=data["purpose"],
     )

@@ -186,11 +186,17 @@ def is_deferred(entry: Optional[dict[str, Any]], now: datetime) -> bool:
     return ensure_ist(now) < defer_until
 
 
-def record_deferral(entry: dict[str, Any], now: datetime, reason: str = "later") -> dict[str, Any]:
+def record_deferral(
+    entry: dict[str, Any],
+    now: datetime,
+    reason: str = "later",
+    defer_minutes: Optional[int] = None,
+) -> dict[str, Any]:
     now_ist = ensure_ist(now)
     updated = dict(entry)
     updated["status"] = "deferred"
-    updated["defer_until"] = _iso(now_ist + DEFER_DURATION)
+    duration = timedelta(minutes=defer_minutes) if defer_minutes is not None else DEFER_DURATION
+    updated["defer_until"] = _iso(now_ist + duration)
     updated["last_prompt_at"] = _iso(now_ist)
     updated["last_action"] = reason
     updated["timestamp"] = _iso(now_ist)

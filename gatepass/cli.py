@@ -17,6 +17,7 @@ from .config import (
     LAUNCH_AGENT_PLIST,
     LOCK_PATH,
 )
+from .ipc import build_dashboard_snapshot, save_portal_cache
 from .models import PassRequest
 from .portal import AuthError, NetworkError, PortalClient, PortalParseError, sanitize_error
 from .scheduler import (
@@ -28,8 +29,16 @@ from .scheduler import (
     record_deferral,
     upcoming_friday_for,
 )
+from .settings import GatepassSettings, load_settings, save_settings
 from .state import StateStore, file_lock
-from .ui import notify, prompt_gym_confirmation, prompt_home_pass_form, prompt_weekend_planning
+from .ui import (
+    notify,
+    prompt_gym_confirmation,
+    prompt_home_pass_form,
+    prompt_weekend_planning,
+    show_auth_expired_dialog,
+    show_feedback_dialog,
+)
 
 
 def _now_ist() -> datetime:
@@ -75,15 +84,23 @@ def _execute_gym_prompt(
     state: dict[str, Any],
     *,
     dry_run: bool,
+    settings: Optional[GatepassSettings] = None,
 ) -> None:
+    cfg = settings or load_settings()
     now = _now_ist()
-    request = PassRequest.gym_for_date(target)
+    request = PassRequest.gym_for_date(
+        target,
+        departure_time=cfg.dep_time_obj(),
+        return_time=cfg.ret_time_obj(),
+        place=cfg.gym_place,
+        purpose=cfg.gym_purpose,
+    )
     errors = request.validate(now)
     if errors:
         print(f"Gym {target} not valid right now: {'; '.join(errors)}")
         return
 
-    decision = prompt_gym_confirmation(target, dry_run=dry_run)
+    decision = prompt_gym_confirmation(target, dry_run=dry_run, settings=cfg, conditional=is_friday(target))
     g_key = target.isoformat()
     gym_state = state.setdefault("gym", {})
     existing = dict(gym_state.get(g_key, {}))
@@ -103,9 +120,14 @@ def _execute_gym_prompt(
 
     if decision != "submit":
         if not dry_run:
-            gym_state[g_key] = record_deferral(existing, now, reason="later_or_timeout")
+            gym_state[g_key] = record_deferral(
+                existing,
+                now,
+                reason="later_or_timeout",
+                defer_minutes=cfg.retry_interval_minutes,
+            )
             store.save(state)
-        print(f"Gym {g_key}: deferred by 60 minutes.")
+        print(f"Gym {g_key}: deferred by {cfg.retry_interval_minutes} minutes.")
         return
 
     def mark_pending() -> None:
@@ -127,6 +149,11 @@ def _execute_gym_prompt(
     print(f"Gym {g_key}: {outcome.status} — {outcome.message}")
 
     if dry_run:
+        show_feedback_dialog(
+            "Dry Run Verified",
+            f"Gym outpass for {g_key} was filled and verified on the portal. Nothing was submitted.",
+            kind="info",
+        )
         return
 
     if outcome.status == "submitted":
@@ -143,6 +170,7 @@ def _execute_gym_prompt(
         store.save(state)
         suffix = " (confirmed on dashboard)" if outcome.reconciled else " (awaiting dashboard sync)"
         notify(f"Gym outpass created for {g_key}{suffix}.")
+        show_feedback_dialog("Outpass Submitted", f"Gym outpass created for {g_key}{suffix}.", kind="success")
     elif outcome.status == "needs_review":
         gym_state[g_key] = {
             "status": "needs_review",
@@ -155,10 +183,11 @@ def _execute_gym_prompt(
         }
         store.save(state)
         notify(f"Gym submission for {g_key} needs manual review on portal.")
+        show_feedback_dialog("Manual Review Needed", outcome.message, kind="warning")
     else:
-        # Aborted safely (e.g. overlap appeared or deadline missed) — do not mark submitted.
         if outcome.message:
             notify(f"Gym {g_key} aborted: {outcome.message}")
+            show_feedback_dialog("Submission Aborted", outcome.message, kind="error")
 
 
 def _execute_home_form(
@@ -173,14 +202,20 @@ def _execute_home_form(
     """Open native home pass form and handle validation, overlap check, and optional submission.
     Returns True if handled (submitted or dry-run verified), False if cancelled.
     """
-    req = prompt_home_pass_form(friday, dry_run=dry_run)
+    cfg = load_settings()
+    req = prompt_home_pass_form(friday, dry_run=dry_run, settings=cfg)
     now = _now_ist()
     if req is None:
         print("Home pass form cancelled.")
         if from_weekend_flow and not dry_run:
             fri_key = friday.isoformat()
             w_state = state.setdefault("weekend", {})
-            w_state[fri_key] = record_deferral(w_state.get(fri_key, {}), now, reason="home_form_cancelled")
+            w_state[fri_key] = record_deferral(
+                w_state.get(fri_key, {}),
+                now,
+                reason="home_form_cancelled",
+                defer_minutes=cfg.retry_interval_minutes,
+            )
             store.save(state)
         return False
 
@@ -308,7 +343,13 @@ def _execute_weekend_flow(
         return "going_home" if ok else "later"
 
     if not dry_run:
-        w_state[fri_key] = record_deferral(existing, now, reason="later_or_timeout")
+        cfg = load_settings()
+        w_state[fri_key] = record_deferral(
+            existing,
+            now,
+            reason="later_or_timeout",
+            defer_minutes=cfg.retry_interval_minutes,
+        )
         store.save(state)
     print(f"Weekend {fri_key}: deferred by 60 minutes.")
     return "later"
@@ -317,14 +358,22 @@ def _execute_weekend_flow(
 def run_scheduled(dry_run: bool) -> int:
     store = StateStore()
     state = store.load()
+    settings = load_settings()
     now = _now_ist()
 
     print(f"[{now.strftime('%Y-%m-%d %H:%M:%S IST')}] Mode: {'DRY RUN' if dry_run else 'LIVE'}")
 
+    if settings.automation_paused:
+        print("Automation is paused in settings. Skipping scheduled check.")
+        return 0
+
     # Quick pre-check: if outside all scheduling windows, exit cleanly without opening browser!
     from .scheduler import get_weekend_planning_friday
 
-    if get_gym_target_for_now(now) is None and get_weekend_planning_friday(now) is None:
+    gym_target_now = get_gym_target_for_now(now)
+    if gym_target_now is not None and gym_target_now.weekday() not in set(settings.gym_days) and gym_target_now.weekday() != 4:
+        gym_target_now = None
+    if gym_target_now is None and get_weekend_planning_friday(now) is None:
         print("Outside scheduling window.")
         return 0
 
@@ -343,6 +392,7 @@ def run_scheduled(dry_run: bool) -> int:
 
             records = client.get_records()
             print(f"Records checked: {len(records)}")
+            save_portal_cache(records, authenticated=True, now=now)
 
             changes = reconcile_state(state, records, now)
             for note in changes:
@@ -374,20 +424,34 @@ def run_scheduled(dry_run: bool) -> int:
                             follow_up = evaluate_actions(_now_ist(), post_state, records)
                             for fa in follow_up:
                                 if fa.kind == "gym_prompt" and fa.target_date == gym_target:
-                                    _execute_gym_prompt(gym_target, client, store, state, dry_run=dry_run)
+                                    _execute_gym_prompt(
+                                        gym_target, client, store, state, dry_run=dry_run, settings=settings
+                                    )
                                     handled_friday_gym = True
                 elif action.kind == "gym_prompt" and action.target_date:
                     if handled_friday_gym and is_friday(action.target_date):
                         continue
+                    if action.target_date.weekday() not in set(settings.gym_days) and not is_friday(action.target_date):
+                        print(f"Gym {action.target_date} skipped: day disabled in settings.")
+                        continue
                     print(f"Action: gym_prompt for {action.target_date} ({action.reason})")
-                    _execute_gym_prompt(action.target_date, client, store, state, dry_run=dry_run)
+                    _execute_gym_prompt(
+                        action.target_date, client, store, state, dry_run=dry_run, settings=settings
+                    )
 
         return 0
 
     except AuthError as exc:
-        _handle_throttled_error(
-            store, state, "auth_expired", AUTH_NOTIFY_COOLDOWN, str(exc), now, dry_run=dry_run
-        )
+        save_portal_cache([], authenticated=False, last_error=str(exc), now=now)
+        if store.should_notify(state, "auth_expired", AUTH_NOTIFY_COOLDOWN, now):
+            choice = show_auth_expired_dialog(str(exc))
+            if not dry_run:
+                store.mark_notified(state, "auth_expired", now, str(exc))
+                store.save(state)
+            if choice == "login":
+                subprocess.call([sys.executable, str(BASE_DIR / "login.py")])
+        else:
+            print(f"Auth notification throttled: {exc}")
         return 1
     except NetworkError as exc:
         _handle_throttled_error(
@@ -420,6 +484,7 @@ def cmd_reconcile() -> int:
     now = _now_ist()
     with PortalClient(allow_mutations=False) as client:
         records = client.get_records()
+        save_portal_cache(records, authenticated=True, now=now)
         print(f"Records checked: {len(records)}")
         changes = reconcile_state(state, records, now)
         if changes:
@@ -433,6 +498,168 @@ def cmd_reconcile() -> int:
         for act in actions:
             print(f"Planned: {act.kind} — {act.reason}")
     return 0
+
+
+def cmd_dashboard_json() -> int:
+    snapshot = build_dashboard_snapshot()
+    print(json.dumps(snapshot, indent=2))
+    return 0
+
+
+def cmd_sync_json() -> int:
+    store = StateStore()
+    state = store.load()
+    now = _now_ist()
+    try:
+        with PortalClient(allow_mutations=False) as client:
+            records = client.get_records()
+            save_portal_cache(records, authenticated=True, now=now)
+            changes = reconcile_state(state, records, now)
+            if changes:
+                store.save(state)
+        snapshot = build_dashboard_snapshot(store=store, now=now)
+        snapshot["sync_changes"] = changes
+        print(json.dumps(snapshot))
+        return 0
+    except AuthError as exc:
+        save_portal_cache([], authenticated=False, last_error=str(exc), now=now)
+        print(json.dumps({"error": str(exc), "error_type": "auth"}))
+        return 1
+    except (NetworkError, PortalParseError) as exc:
+        print(json.dumps({"error": sanitize_error(exc), "error_type": "network_or_parse"}))
+        return 1
+
+
+def cmd_get_settings_json() -> int:
+    print(json.dumps(load_settings().to_dict(), indent=2))
+    return 0
+
+
+def cmd_save_settings_json(raw_json: str) -> int:
+    try:
+        data = json.loads(raw_json)
+        if not isinstance(data, dict):
+            raise ValueError("Settings payload must be a JSON object.")
+        settings = GatepassSettings.from_dict(data)
+        save_settings(settings)
+        print(json.dumps({"ok": True, "settings": settings.to_dict()}))
+        return 0
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+
+
+def cmd_set_paused(value: str) -> int:
+    paused = value.lower() in ("true", "1", "yes", "pause", "paused")
+    settings = load_settings()
+    settings.automation_paused = paused
+    save_settings(settings)
+    print(json.dumps({"ok": True, "automation_paused": paused}))
+    return 0
+
+
+def cmd_submit_home_json(raw_json: str, *, dry_run: bool) -> int:
+    from datetime import time as dt_time
+
+    try:
+        data = json.loads(raw_json)
+        req = PassRequest(
+            pass_type=str(data["passType"]),
+            holiday_subtype=data.get("holidaySubtype") or None,
+            departure_date=date.fromisoformat(data["departureDate"]),
+            departure_time=dt_time.fromisoformat(data["departureTime"]),
+            return_date=date.fromisoformat(data["returnDate"]),
+            return_time=dt_time.fromisoformat(data["returnTime"]),
+            place=str(data["place"]),
+            purpose=str(data["purpose"]),
+        )
+    except Exception as exc:
+        print(json.dumps({"status": "aborted", "message": f"Invalid request data: {exc}"}))
+        return 1
+
+    now = _now_ist()
+    errors = req.validate(now)
+    if errors:
+        print(json.dumps({"status": "aborted", "message": "; ".join(errors)}))
+        return 1
+
+    store = StateStore()
+    state = store.load()
+    fri_key = upcoming_friday_for(req.departure_date).isoformat()
+    w_state = state.setdefault("weekend", {})
+
+    def mark_pending() -> None:
+        w_state[fri_key] = {
+            "decision": "going_home",
+            "status": "submission_pending",
+            "source": "home_pass_submitted",
+            "timestamp": _iso(_now_ist()),
+            "request": req.to_dict(),
+        }
+        store.save(state)
+
+    try:
+        with PortalClient(allow_mutations=not dry_run) as client:
+            records = client.get_records()
+            save_portal_cache(records, authenticated=True, now=now)
+            overlaps = find_overlapping_records(records, req.departure_dt, req.return_dt, blocking_only=True)
+            if overlaps:
+                print(
+                    json.dumps(
+                        {
+                            "status": "aborted",
+                            "message": f"Overlaps existing {overlaps[0].pass_type} ({overlaps[0].status}).",
+                        }
+                    )
+                )
+                return 1
+            outcome = client.submit_request(
+                req,
+                now_fn=_now_ist,
+                before_submit_hook=None if dry_run else mark_pending,
+            )
+    except AuthError as exc:
+        save_portal_cache([], authenticated=False, last_error=str(exc), now=now)
+        print(json.dumps({"status": "auth_error", "message": str(exc)}))
+        return 1
+    except (NetworkError, PortalParseError) as exc:
+        print(json.dumps({"status": "error", "message": sanitize_error(exc)}))
+        return 1
+
+    if not dry_run and outcome.status == "submitted":
+        w_state[fri_key] = {
+            "decision": "going_home",
+            "status": "submitted",
+            "source": "home_pass_submitted",
+            "request_id": outcome.request_id,
+            "portal_confirmed": outcome.reconciled,
+            "portal_home_detected": outcome.reconciled,
+            "timestamp": _iso(_now_ist()),
+            "request": req.to_dict(),
+        }
+        store.save(state)
+    elif not dry_run and outcome.status == "needs_review":
+        w_state[fri_key] = {
+            "decision": "going_home",
+            "status": "needs_review",
+            "source": "home_pass_submitted",
+            "timestamp": _iso(_now_ist()),
+            "error": outcome.message,
+            "request": req.to_dict(),
+        }
+        store.save(state)
+
+    print(
+        json.dumps(
+            {
+                "status": outcome.status,
+                "request_id": outcome.request_id,
+                "reconciled": outcome.reconciled,
+                "message": outcome.message,
+            }
+        )
+    )
+    return 0 if outcome.status in ("dry_run", "submitted") else 1
 
 
 def cmd_reset_gym(date_str: str) -> int:
@@ -527,6 +754,12 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--scheduler-status", action="store_true", help="Check LaunchAgent status.")
     action.add_argument("--scheduler-start", action="store_true", help="Load/start LaunchAgent.")
     action.add_argument("--scheduler-stop", action="store_true", help="Unload/stop LaunchAgent.")
+    action.add_argument("--dashboard-json", action="store_true", help="Emit cached dashboard state as JSON.")
+    action.add_argument("--sync-json", action="store_true", help="Sync portal headlessly and emit JSON snapshot.")
+    action.add_argument("--get-settings-json", action="store_true", help="Emit settings.json as JSON.")
+    action.add_argument("--save-settings-json", metavar="JSON", help="Validate and save settings.json.")
+    action.add_argument("--set-paused", metavar="true|false", help="Pause or resume automation.")
+    action.add_argument("--submit-home-json", metavar="JSON", help="Validate/verify (or submit if --live) home pass JSON.")
     return parser
 
 
@@ -538,6 +771,14 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.status:
         return cmd_status()
+    if args.dashboard_json:
+        return cmd_dashboard_json()
+    if args.get_settings_json:
+        return cmd_get_settings_json()
+    if args.save_settings_json is not None:
+        return cmd_save_settings_json(args.save_settings_json)
+    if args.set_paused is not None:
+        return cmd_set_paused(args.set_paused)
     if args.reset_gym:
         return cmd_reset_gym(args.reset_gym)
     if args.set_weekend:
@@ -557,10 +798,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     # Lock all portal/dialog operations against concurrent execution
     with file_lock(LOCK_PATH) as acquired:
         if not acquired:
-            print("Another instance is already running.")
+            if args.sync_json or args.submit_home_json:
+                print(json.dumps({"error": "Another Gatepass operation is currently running.", "error_type": "busy"}))
+            else:
+                print("Another instance is already running.")
             return 0
 
         try:
+            if args.sync_json:
+                return cmd_sync_json()
+            if args.submit_home_json is not None:
+                return cmd_submit_home_json(args.submit_home_json, dry_run=dry_run)
             if args.reconcile:
                 return cmd_reconcile()
 

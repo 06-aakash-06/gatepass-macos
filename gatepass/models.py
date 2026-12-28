@@ -82,15 +82,23 @@ class PassRequest:
         }
 
     @classmethod
-    def gym_for_date(cls, target: date) -> PassRequest:
+    def gym_for_date(
+        cls,
+        target: date,
+        *,
+        departure_time: time = GYM_DEP_TIME,
+        return_time: time = GYM_RET_TIME,
+        place: str = GYM_PLACE,
+        purpose: str = GYM_PURPOSE,
+    ) -> PassRequest:
         return cls(
             pass_type=GYM_PASS_TYPE,
             departure_date=target,
-            departure_time=GYM_DEP_TIME,
+            departure_time=departure_time,
             return_date=target,
-            return_time=GYM_RET_TIME,
-            place=GYM_PLACE,
-            purpose=GYM_PURPOSE,
+            return_time=return_time,
+            place=place,
+            purpose=purpose,
         )
 
     def validate(self, now: datetime) -> list[str]:
