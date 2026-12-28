@@ -1,112 +1,87 @@
-# SSN Hostel Gatepass Automation V2
+# Gatepass V3 — Native macOS Menu Bar & Hostel Outpass Automation
 
-Lightweight local macOS background utility for automated SSN hostel outpass scheduling with conditional Friday gym prompts, native macOS home-pass request entry, and portal-backed reconciliation.
+Lightweight, Raycast-inspired native macOS menu bar application (`Gatepass.app`) built with SwiftUI + AppKit, powered by the existing Python + Playwright backend for SSN hostel outpasses.
 
-> **Important:** Scheduled execution stays **unloaded** (or in `--dry-run` mode) until you review dry-run results and explicitly verify automation permission under SSN's portal rules.
+> **Safety status:** Live submissions remain **disabled**. `com.example.gatepass` is stopped and configured with `--dry-run` until you review dry-run results and confirm automation permission under SSN's portal rules.
 
 ## Architecture
 
-- **`outpass.py`** — Thin CLI entry point (keeps existing LaunchAgent path stable).
-- **`gatepass/config.py`** — IST timezone, scheduling windows, portal rules, defaults, and file paths.
-- **`gatepass/models.py`** — `PortalRecord`, `PassRequest` (per-type portal validation), and `SubmissionOutcome`.
-- **`gatepass/portal.py`** — Headless Playwright client with hard mutation blocking in dry-run, cookie-safe error redaction, table/pagination parsing, form filling for all 4 pass types (including `Holiday Pass` sub-types), and Next.js Flight response verification.
-- **`gatepass/scheduler.py`** — Pure scheduling, interval overlap detection, multi-day home-trip classification, 60-minute deferral, and portal-to-state reconciliation.
-- **`gatepass/state.py`** — Atomic JSON persistence (`state.json`, `0600`), V1 `history.json` migration, notification throttling, and exclusive `flock` concurrency lock (`outpass.lock`).
-- **`gatepass/ui.py`** — Native macOS AppleScript dialogs/notifications and SwiftUI form launcher.
-- **`macos/HomePassForm.swift`** — Compact single-window native macOS SwiftUI form (compiled to `bin/home-pass-form`).
-- **`tests/`** — Offline unit tests for scheduling, reconciliation, parsing, validation, locking, and migration.
-- **`backups/v1/`** & **`rollback.sh`** — Complete V1 backup and rollback helper (gitignored).
+- **`Gatepass.app`** — Signed local native macOS menu bar bundle (`LSUIElement`, custom `AppIcon.icns`, automatic Light/Dark appearance, deep crimson accent, zero Electron/browser UI, zero continuous polling).
+  - **`macos/ThemeAndModels.swift`** — Adaptive crimson design system, reusable cards/badges/action rows, IST helpers, validation, and IPC DTOs.
+  - **`macos/BackendBridge.swift`** — Lightweight async `Process` bridge calling `.venv/bin/python3 outpass.py` + `SMAppService` Launch at Login.
+  - **`macos/DialogsAndForms.swift`** — Unified native floating windows: daily gym confirmation, weekend planning (`Going Home` / `Staying in Hostel` / `Later`), custom outpass form (with `Holiday Pass` sub-types & blank departure time), submission confirmation, feedback, authentication expiry, settings, and passes/activity log viewer.
+  - **`macos/MenuBarMain.swift`** — `NSStatusItem` + `NSPopover`, keyboard shortcuts (`⌘N`, `⌘R`, `⌘P`, `⌘,`, `⌘O`, `⌘Q`), `--dialog <type>` floating prompt mode (invoked by Python/LaunchAgent), and `--render-screenshots <dir>`.
+  - **`macos/generate_icon.swift`** & **`macos/build_app.sh`** — Icon generator and single-command bundle/sign builder.
+- **Python Backend (`gatepass/`)** — Remains the single source of truth for authentication, portal access, overlap detection, scheduling, validation, and atomic state:
+  - `config.py`, `models.py`, `portal.py`, `scheduler.py`, `state.py`, `settings.py`, `ipc.py`, `ui.py`, `cli.py`.
+  - IPC files (gitignored, `0600`): `state.json`, `settings.json`, `portal_cache.json`, `outpass.lock`.
+- **Concurrency Safety:** Menu bar actions and LaunchAgent runs share `outpass.lock` (`fcntl.flock`), preventing duplicate prompts or submissions.
 
-## Scheduling Behaviour (Asia/Kolkata IST)
+## Menu Bar App Features & Shortcuts
 
-| Workflow | Window | Details |
+| Action | Shortcut | Notes |
 | --- | --- | --- |
-| **Regular gym (Mon–Thu)** | Prev evening `20:00–23:59`, fallback `06:00–11:30` | `Evening Out Pass`, `15:40 → 21:29`, `Kelambakkam`, `Gym`. Enforces ≥4h advance. |
-| **Weekend planning** | Wed evening `20:00–23:59`, fallback Thu `06:00–23:59` & Fri `06:00–11:30` | Separate state key from Thursday gym. Suppressed if an active multi-day home pass exists on the portal. |
-| **Home pass form** | Triggered on `Going Home` (or `--home-form`) | Native SwiftUI window: `Working Day Pass` (default), `Weekend Pass`, `Holiday Pass` (+ sub-type), `Evening Out Pass`. Departure time starts blank. |
-| **Conditional Friday gym** | Thu evening `20:00–23:59`, fallback Fri `06:00–11:30` | Prompted only if weekend decision is `staying` and no overlapping pass exists. Suppressed for `going_home` or overlapping active passes; reopened automatically if a home pass is cancelled/rejected. |
-| **Sat & Sun gym** | Never prompted | Always manual. |
+| Create Custom Outpass | `⌘N` | Opens native form (dry-run by default unless LaunchAgent is in `--live` mode). |
+| Refresh Portal Data | `⌘R` | Single headless read-only sync updating `portal_cache.json`. |
+| Pause / Resume Automation | `⌘P` | Persists `automation_paused` in `settings.json`. |
+| Settings | `⌘,` | Gym schedule/times, weekend prompt day/time, retry interval, home defaults, notifications, Launch at Login. |
+| Open Official Portal | `⌘O` | Opens `hostelgatepass.ssn.edu.in/dashboard/request`. |
+| Quit Gatepass | `⌘Q` | Quits menu bar app cleanly (does not affect `state.json`). |
 
-- **Skip** (gym) suppresses that date permanently until manually reset (`--reset-gym`).
-- **Later** or dismissed/timed-out dialogs defer the next prompt by **60 minutes** (not 15 minutes).
-- **Portal is source of truth**: active overlapping passes (`Pending`, `Approved`, `Completed`, or unknown status) block duplicates; `Cancelled` and `Rejected` do not block and automatically reopen cancelled submissions.
-- **Short Friday passes** (e.g., Fri `08:00–18:00`) are **not** misclassified as weekend home trips, though they still block overlapping Friday gym hours.
-- **Uncertain submissions** (`needs_review`) never auto-retry.
+The popover displays **real** backend data only: upcoming active outpasses, next **planned** automated pass (clearly marked `Planned` / dashed border), approval status, weekend decision, auth status (`Signed In` / `Expired` / `Missing` / `Unverified`), agent status, and last sync time.
 
-## Build Native Form
+## Build, Install & Launch
 
 ```bash
-mkdir -p bin
-swiftc -O macos/HomePassForm.swift -o bin/home-pass-form
+# Rebuild & ad-hoc sign Gatepass.app
+bash macos/build_app.sh
+
+# Open from terminal (or double-click Gatepass.app in Finder)
+open Gatepass.app
 ```
 
-## Manual Commands
+To enable Launch at Login, open **Settings… (`⌘,`)** and toggle **Launch Gatepass at login** (uses native macOS `SMAppService`).
 
-Run from `/path/to/gatepass-macos` (no venv activation needed):
+## CLI & Manual Controls
+
+Run from `/path/to/gatepass-macos`:
 
 ```bash
 # Dry-run scheduled check (default; never submits)
 .venv/bin/python3 outpass.py --dry-run
 
-# Inspect current persistent state (migrates history.json automatically)
-.venv/bin/python3 outpass.py --status
+# JSON IPC inspection
+.venv/bin/python3 outpass.py --dashboard-json
+.venv/bin/python3 outpass.py --sync-json
+.venv/bin/python3 outpass.py --get-settings-json
 
-# Reconcile local state against live portal without prompting or submitting
-.venv/bin/python3 outpass.py --reconcile
-
-# Test weekend planning dialog (dry-run)
+# Native dialog previews
+.venv/bin/python3 outpass.py --test-gym 2026-12-29
 .venv/bin/python3 outpass.py --weekend-dialog
-
-# Open custom native home pass form (dry-run by default)
 .venv/bin/python3 outpass.py --home-form
 
-# Test gym confirmation dialog & dry-run form verification
-.venv/bin/python3 outpass.py --test-gym
-.venv/bin/python3 outpass.py --test-gym 2026-12-29
-
-# Reset a specific gym decision (e.g., explicit skip or needs_review)
+# Manual overrides & auth
+.venv/bin/python3 outpass.py --reconcile
 .venv/bin/python3 outpass.py --reset-gym 2026-12-28
-
-# Change weekend decision for the current/specified week
 .venv/bin/python3 outpass.py --set-weekend current staying
-.venv/bin/python3 outpass.py --set-weekend current going_home
-.venv/bin/python3 outpass.py --set-weekend current unknown
-
-# Renew Microsoft Entra ID authentication
 .venv/bin/python3 outpass.py --login
 
-# Scheduler controls (LaunchAgent: com.example.gatepass)
+# LaunchAgent controls (currently stopped, plist set to --dry-run)
 .venv/bin/python3 outpass.py --scheduler-status
+.venv/bin/python3 outpass.py --scheduler-start
 .venv/bin/python3 outpass.py --scheduler-stop
-.venv/bin/python3 outpass.py --scheduler-start
 
-# View logs
-tail -n 50 gatepass.log gatepass-error.log
-
-# Run offline tests
+# Run all offline tests
 .venv/bin/python3 -m unittest discover -s tests -v
-
-# Roll back to V1
-./rollback.sh
 ```
 
-## Activating Live Submissions (Only After Review)
+## Rollback
 
-Live submission is **disabled** during setup. Once you verify dry-run results and confirm automation permission with SSN's portal rules, update `~/Library/LaunchAgents/com.example.gatepass.plist` to pass `--live` (or keep `--dry-run` for prompt-only dry runs), then start:
+- **Roll back V3 → V2:** `./rollback_v2.sh` (restores `backups/v2/` without touching `auth.json`).
+- **Roll back V2 → V1:** `./rollback.sh` (restores `backups/v1/` without touching `auth.json`).
 
-```bash
-.venv/bin/python3 outpass.py --scheduler-start
-```
+## Privacy & Security
 
-## Security & Privacy
-
-- `auth.json`, `cookies.txt`, `browser_profile/`, `state.json`, `history.json`, logs, and `backups/` are excluded via `.gitignore`.
-- Runtime files are written atomically with `umask 0077` (`0600` permissions).
-- Playwright error messages are redacted before logging so cookies/session tokens are never written to logs.
-
-## Troubleshooting
-
-- **Session expired:** Run `.venv/bin/python3 outpass.py --login`. Auth-expiry notifications are throttled to once every 6 hours.
-- **Network unavailable / sleep-wake:** Temporary failures fail safely and are throttled to once every 3 hours.
-- **Portal table changed:** Parsing fails safely rather than submitting blindly; check `gatepass.log` / `gatepass-error.log`.
-- **Native form missing:** Recompile `macos/HomePassForm.swift` to `bin/home-pass-form`.
+- `auth.json`, `cookies.txt`, `browser_profile/`, `state.json`, `settings.json`, `portal_cache.json`, `history.json`, logs, `backups/`, and `Gatepass.app/` are gitignored.
+- No paid Apple Developer account, Electron, cloud service, or continuous background browser polling is used.
+- Cookie/token headers are redacted from error output before logging.
