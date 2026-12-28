@@ -1,0 +1,41 @@
+# Credentials, cookies & sessions
+auth.json
+cookies.txt
+browser_profile/
+*.pem
+*.key
+.env
+.env.*
+
+# Private runtime state & logs
+history.json
+state.json
+settings.json
+portal_cache.json
+*.tmp
+outpass.lock
+*.log
+dashboard.html
+login.html
+
+# Local backups & signing data
+backups/
+*.p12
+*.mobileprovision
+*.provisionprofile
+
+# Build & virtual environment artifacts
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+bin/
+build/
+Gatepass.app/
+*.icns
+.DS_Store
+
+# Editor / agent metadata
+.vscode/
+.idea/
+.github/modernize/

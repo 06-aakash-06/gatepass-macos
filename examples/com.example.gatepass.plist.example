@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+"http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.example.gatepass</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/path/to/gatepass-macos/.venv/bin/python3</string>
+        <string>/path/to/gatepass-macos/outpass.py</string>
+        <string>--dry-run</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/path/to/gatepass-macos</string>
+
+    <key>StartInterval</key>
+    <integer>900</integer>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/path/to/gatepass-macos/gatepass.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/path/to/gatepass-macos/gatepass-error.log</string>
+</dict>
+</plist>
