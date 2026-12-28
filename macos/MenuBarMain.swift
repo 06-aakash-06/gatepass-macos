@@ -72,7 +72,7 @@ final class MenuBarStore: ObservableObject {
     }
 }
 
-// MARK: - Popover Bounds & Layout Coordinator
+// MARK: - Popover Bounds
 
 /// Pure screen-bounds math for keeping the menu bar NSPopover anchored
 /// immediately below the status item and expanding strictly downward.
@@ -105,26 +105,8 @@ struct PopoverBounds {
         newWindowHeight: CGFloat,
         visibleFrame: NSRect
     ) -> CGFloat {
-        let maxTopY = visibleFrame.maxY
-        let clampedTopY = min(previousTopY, maxTopY)
+        let clampedTopY = min(previousTopY, visibleFrame.maxY)
         return max(visibleFrame.minY + 4, clampedTopY - newWindowHeight)
-    }
-}
-
-final class PopoverLayoutState: ObservableObject {
-    @Published var maxHeight: CGFloat?
-    var idealHeight: CGFloat = 0
-    var sectionHeights: [String: CGFloat] = [:]
-
-    init(maxHeight: CGFloat? = nil) {
-        self.maxHeight = maxHeight
-    }
-}
-
-private struct PopoverSectionHeightKey: PreferenceKey {
-    static var defaultValue: [String: CGFloat] = [:]
-    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
@@ -132,8 +114,7 @@ private struct PopoverSectionHeightKey: PreferenceKey {
 
 struct MenuBarPopoverView: View {
     @ObservedObject var store: MenuBarStore
-    @ObservedObject var layout: PopoverLayoutState
-    var onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+    let maxHeight: CGFloat?
     let onNewPass: () -> Void
     let onViewPasses: () -> Void
     let onChangeWeekend: () -> Void
@@ -143,13 +124,9 @@ struct MenuBarPopoverView: View {
     let onRenewAuth: () -> Void
     let onQuit: () -> Void
 
-    private let outerPadding: CGFloat = 18
-    private let sectionSpacing: CGFloat = 14
-
     init(
         store: MenuBarStore,
-        layout: PopoverLayoutState = PopoverLayoutState(),
-        onPreferredHeightChange: ((CGFloat) -> Void)? = nil,
+        maxHeight: CGFloat? = nil,
         onNewPass: @escaping () -> Void,
         onViewPasses: @escaping () -> Void,
         onChangeWeekend: @escaping () -> Void,
@@ -160,8 +137,7 @@ struct MenuBarPopoverView: View {
         onQuit: @escaping () -> Void
     ) {
         self.store = store
-        self.layout = layout
-        self.onPreferredHeightChange = onPreferredHeightChange
+        self.maxHeight = maxHeight
         self.onNewPass = onNewPass
         self.onViewPasses = onViewPasses
         self.onChangeWeekend = onChangeWeekend
@@ -173,12 +149,6 @@ struct MenuBarPopoverView: View {
     }
 
     private var today: Date { Date() }
-
-    private func measureSection(_ key: String) -> some View {
-        GeometryReader { geo in
-            Color.clear.preference(key: PopoverSectionHeightKey.self, value: [key: geo.size.height])
-        }
-    }
 
     var body: some View {
         let snap = store.snapshot
@@ -234,9 +204,8 @@ struct MenuBarPopoverView: View {
                 }
             }
         }
-        .background(measureSection("header"))
 
-        let scrollableContent = VStack(alignment: .leading, spacing: 14) {
+        let bodyContent = VStack(alignment: .leading, spacing: 14) {
             if let reviews = snap?.pending_reviews, !reviews.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle")
@@ -308,7 +277,6 @@ struct MenuBarPopoverView: View {
             .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(measureSection("body"))
 
         let footer = VStack(alignment: .leading, spacing: 14) {
             Divider().opacity(0.45)
@@ -330,40 +298,27 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .background(measureSection("footer"))
 
-        let root = VStack(alignment: .leading, spacing: sectionSpacing) {
+        let root = VStack(alignment: .leading, spacing: 14) {
             header
-            if layout.maxHeight != nil {
+            if maxHeight != nil {
                 ViewThatFits(in: .vertical) {
-                    scrollableContent
+                    bodyContent
                     ScrollView(.vertical, showsIndicators: true) {
-                        scrollableContent
+                        bodyContent
                     }
                 }
             } else {
-                scrollableContent
+                bodyContent
             }
             footer
         }
-        .padding(outerPadding)
+        .padding(18)
         .frame(width: PopoverBounds.defaultWidth, alignment: .topLeading)
         .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
-        .onPreferenceChange(PopoverSectionHeightKey.self) { next in
-            layout.sectionHeights.merge(next, uniquingKeysWith: { _, val in val })
-            if let h = layout.sectionHeights["header"],
-               let b = layout.sectionHeights["body"],
-               let f = layout.sectionHeights["footer"] {
-                let total = ceil(outerPadding * 2 + sectionSpacing * 2 + h + b + f)
-                if abs(total - layout.idealHeight) > 0.5 {
-                    layout.idealHeight = total
-                    onPreferredHeightChange?(total)
-                }
-            }
-        }
 
-        if let maxH = layout.maxHeight {
-            root.frame(maxHeight: maxH, alignment: .topLeading)
+        if let maxHeight {
+            root.frame(maxHeight: maxHeight, alignment: .topLeading)
         } else {
             root
         }
@@ -377,11 +332,12 @@ struct MenuBarPopoverView: View {
 
 // MARK: - AppDelegate (Translucent Windows + Desktop Glass + GIF Proof Renderer)
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
-    private var popoverLayout = PopoverLayoutState()
-    private var screenObserver: NSObjectProtocol?
+    private var popoverWindowResizeObserver: NSObjectProtocol?
+    private var popoverAnchorTopY: CGFloat?
+    private var popoverVisibleFrame: NSRect?
     private var store = MenuBarStore()
     private var auxWindow: NSWindow?
     private var keyMonitor: Any?
@@ -463,46 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.action = #selector(togglePopover)
         }
         statusItem = item
-
-        let pop = NSPopover()
-        pop.behavior = .transient
-        pop.animates = true
-        let vc = NSHostingController(
-            rootView: MenuBarPopoverView(
-                store: store,
-                layout: popoverLayout,
-                onPreferredHeightChange: { [weak self] idealHeight in
-                    DispatchQueue.main.async {
-                        self?.updatePopoverSize(idealHeight: idealHeight)
-                    }
-                },
-                onNewPass: { [weak self] in self?.openCustomPassWindow() },
-                onViewPasses: { [weak self] in self?.openPassesWindow(initialFilter: "All") },
-                onChangeWeekend: { [weak self] in self?.openWeekendWindow() },
-                onOpenSettings: { [weak self] in self?.openSettingsWindow() },
-                onViewLogs: { [weak self] in self?.openPassesWindow(initialFilter: "Activity") },
-                onOpenPortal: { [weak self] in self?.openPortal() },
-                onRenewAuth: { [weak self] in self?.store.bridge.openLoginInTerminal() },
-                onQuit: { NSApp.terminate(nil) }
-            )
-        )
-        // Prevent SwiftUI from mutating NSPopover.contentSize behind AppKit's back
-        // (which shifts the window upward over the menu bar when content grows).
-        vc.sizingOptions = []
-        vc.view.wantsLayer = true
-        vc.view.layer?.backgroundColor = NSColor.clear.cgColor
-        pop.contentViewController = vc
-        popover = pop
         store.loadCached()
-
-        screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self, self.popover?.isShown == true else { return }
-            self.updatePopoverSize(idealHeight: self.popoverLayout.idealHeight)
-        }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -534,74 +451,109 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return (screen.visibleFrame, anchorRect)
     }
 
-    private func updatePopoverSize(idealHeight: CGFloat) {
-        guard let pop = popover, let ctx = currentAnchorContext() else { return }
+    private func clampOpenPopoverWindowTopEdge() {
+        guard let popWindow = popover?.contentViewController?.view.window,
+              let visibleFrame = popoverVisibleFrame else { return }
+        let frame = popWindow.frame
+        let anchorTopY = min(popoverAnchorTopY ?? visibleFrame.maxY, visibleFrame.maxY)
+        if frame.maxY > anchorTopY + 0.5 {
+            let newOriginY = PopoverBounds.anchoredOriginY(
+                previousTopY: anchorTopY,
+                newWindowHeight: frame.height,
+                visibleFrame: visibleFrame
+            )
+            popWindow.setFrameOrigin(NSPoint(x: frame.origin.x, y: newOriginY))
+        }
+    }
+
+    private func makePopover(maxHeight: CGFloat) -> NSPopover {
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.animates = true
+        pop.delegate = self
+
+        let vc = NSHostingController(
+            rootView: MenuBarPopoverView(
+                store: store,
+                maxHeight: maxHeight,
+                onNewPass: { [weak self] in self?.openCustomPassWindow() },
+                onViewPasses: { [weak self] in self?.openPassesWindow(initialFilter: "All") },
+                onChangeWeekend: { [weak self] in self?.openWeekendWindow() },
+                onOpenSettings: { [weak self] in self?.openSettingsWindow() },
+                onViewLogs: { [weak self] in self?.openPassesWindow(initialFilter: "Activity") },
+                onOpenPortal: { [weak self] in self?.openPortal() },
+                onRenewAuth: { [weak self] in self?.store.bridge.openLoginInTerminal() },
+                onQuit: { NSApp.terminate(nil) }
+            )
+        )
+        vc.view.wantsLayer = true
+        vc.view.layer?.backgroundColor = NSColor.clear.cgColor
+        pop.contentViewController = vc
+        return pop
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem?.button else { return }
+        if let existing = popover, existing.isShown {
+            existing.performClose(nil)
+            return
+        }
+
+        // Tear down any lingering observer before creating a fresh popover instance.
+        cleanupPopoverObserver()
+
+        guard let ctx = currentAnchorContext() else { return }
         let maxAvailable = PopoverBounds.maxAvailableHeight(
             for: ctx.visibleFrame,
             anchorScreenRect: ctx.anchorScreenRect
         )
-        if popoverLayout.maxHeight != maxAvailable {
-            popoverLayout.maxHeight = maxAvailable
-        }
-        let targetHeight = idealHeight > 0 ? idealHeight : popoverLayout.idealHeight
-        guard targetHeight > 0 else { return }
-        let targetSize = PopoverBounds.clampedContentSize(fittingHeight: targetHeight, maxAvailable: maxAvailable)
-        let popWindow = pop.contentViewController?.view.window
-        let previousTopY = popWindow?.frame.maxY
+        let pop = makePopover(maxHeight: maxAvailable)
+        popover = pop
+        popoverVisibleFrame = ctx.visibleFrame
 
-        if abs(pop.contentSize.width - targetSize.width) > 0.5 || abs(pop.contentSize.height - targetSize.height) > 0.5 {
-            pop.contentSize = targetSize
-        }
-
-        // Keep the top edge strictly anchored below the status item / menu bar
-        // so dynamic content changes always expand downward, never upward.
-        if pop.isShown, let popWindow, let previousTopY {
-            var frame = popWindow.frame
-            let desiredOriginY = PopoverBounds.anchoredOriginY(
-                previousTopY: previousTopY,
-                newWindowHeight: frame.height,
-                visibleFrame: ctx.visibleFrame
-            )
-            if abs(frame.origin.y - desiredOriginY) > 0.5 {
-                frame.origin.y = desiredOriginY
-                popWindow.setFrameOrigin(frame.origin)
+        // Let standard NSHostingController sizing calculate the natural height,
+        // capped cleanly to the current display's available space.
+        if let vcView = pop.contentViewController?.view {
+            let fitting = vcView.fittingSize
+            if fitting.height > 0 {
+                pop.contentSize = PopoverBounds.clampedContentSize(
+                    fittingHeight: fitting.height,
+                    maxAvailable: maxAvailable
+                )
             }
         }
+
+        store.loadCached()
+        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+
+        if let popWindow = pop.contentViewController?.view.window {
+            popoverAnchorTopY = min(popWindow.frame.maxY, ctx.visibleFrame.maxY)
+            clampOpenPopoverWindowTopEdge()
+            popoverWindowResizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: popWindow,
+                queue: .main
+            ) { [weak self] _ in
+                self?.clampOpenPopoverWindowTopEdge()
+            }
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
     }
 
-    @objc private func togglePopover() {
-        guard let pop = popover, let button = statusItem?.button else { return }
-        if pop.isShown {
-            pop.performClose(nil)
-        } else {
-            if let ctx = currentAnchorContext() {
-                let maxAvailable = PopoverBounds.maxAvailableHeight(
-                    for: ctx.visibleFrame,
-                    anchorScreenRect: ctx.anchorScreenRect
-                )
-                popoverLayout.maxHeight = maxAvailable
-                if let vcView = pop.contentViewController?.view {
-                    vcView.frame = NSRect(origin: .zero, size: NSSize(width: PopoverBounds.defaultWidth, height: maxAvailable))
-                    vcView.layoutSubtreeIfNeeded()
-                }
-                let measured = popoverLayout.idealHeight > 0 ? popoverLayout.idealHeight : 360
-                pop.contentSize = PopoverBounds.clampedContentSize(fittingHeight: measured, maxAvailable: maxAvailable)
-            }
-            pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            // After showing, ensure top edge never exceeds screen.visibleFrame.maxY
-            if let ctx = currentAnchorContext(), let popWindow = pop.contentViewController?.view.window {
-                let frame = popWindow.frame
-                if frame.maxY > ctx.visibleFrame.maxY {
-                    let originY = PopoverBounds.anchoredOriginY(
-                        previousTopY: ctx.visibleFrame.maxY,
-                        newWindowHeight: frame.height,
-                        visibleFrame: ctx.visibleFrame
-                    )
-                    popWindow.setFrameOrigin(NSPoint(x: frame.origin.x, y: originY))
-                }
-            }
-            NSApp.activate(ignoringOtherApps: true)
-            store.loadCached()
+    private func cleanupPopoverObserver() {
+        if let obs = popoverWindowResizeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            popoverWindowResizeObserver = nil
+        }
+        popoverAnchorTopY = nil
+        popoverVisibleFrame = nil
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        cleanupPopoverObserver()
+        if let closed = notification.object as? NSPopover, closed === popover {
+            popover = nil
         }
     }
 
