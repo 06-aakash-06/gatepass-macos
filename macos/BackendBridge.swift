@@ -19,17 +19,50 @@ final class BackendBridge {
         self.scriptPath = "\(projectDir)/outpass.py"
     }
 
+    /// Deterministic project root discovery independent of launch working directory.
+    /// Priority:
+    /// 1. GATEPASS_PROJECT_DIR environment variable (if valid)
+    /// 2. Bundle Info.plist key "GatepassWorkspacePath" (local override)
+    /// 3. ~/.config/gatepass/workspace.json ("workspace_path")
+    /// 4. Ancestor directories of Gatepass.app containing outpass.py (up to 4 levels)
+    /// 5. Current working directory only if it actually contains outpass.py
     static func detectProjectDir() -> String {
-        // Prefer env override, then bundle's parent directory (when inside gatepass/Gatepass.app),
-        // then the known local project path.
-        if let env = ProcessInfo.processInfo.environment["GATEPASS_PROJECT_DIR"], !env.isEmpty {
+        let fm = FileManager.default
+        func isValidRoot(_ path: String) -> Bool {
+            !path.isEmpty && fm.fileExists(atPath: "\(path)/outpass.py")
+        }
+
+        if let env = ProcessInfo.processInfo.environment["GATEPASS_PROJECT_DIR"], isValidRoot(env) {
             return env
         }
-        let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent().path
-        if FileManager.default.fileExists(atPath: "\(bundleParent)/outpass.py") {
-            return bundleParent
+        if let plistPath = Bundle.main.object(forInfoDictionaryKey: "GatepassWorkspacePath") as? String,
+           isValidRoot(plistPath) {
+            return plistPath
         }
-        return FileManager.default.currentDirectoryPath
+        let configURL = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/gatepass/workspace.json")
+        if let data = try? Data(contentsOf: configURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let cfgPath = obj["workspace_path"] as? String,
+           isValidRoot(cfgPath) {
+            return cfgPath
+        }
+
+        var cursor = Bundle.main.bundleURL.deletingLastPathComponent()
+        for _ in 0..<4 {
+            if isValidRoot(cursor.path) {
+                return cursor.path
+            }
+            let parent = cursor.deletingLastPathComponent()
+            if parent.path == cursor.path { break }
+            cursor = parent
+        }
+
+        let cwd = fm.currentDirectoryPath
+        if isValidRoot(cwd) {
+            return cwd
+        }
+        return Bundle.main.bundleURL.deletingLastPathComponent().path
     }
 
     var backendAvailable: Bool {
@@ -37,10 +70,21 @@ final class BackendBridge {
             FileManager.default.fileExists(atPath: scriptPath)
     }
 
+    var availabilityError: String? {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: scriptPath) {
+            return "Could not find outpass.py in workspace: \(projectDir). Set GATEPASS_PROJECT_DIR or ~/.config/gatepass/workspace.json."
+        }
+        if !fm.isExecutableFile(atPath: pythonPath) {
+            return "Python interpreter not found at \(pythonPath). Create .venv and install requirements.txt."
+        }
+        return nil
+    }
+
     func run(args: [String], completion: @escaping (BackendResult) -> Void) {
-        guard backendAvailable else {
+        if let err = availabilityError {
             DispatchQueue.main.async {
-                completion(BackendResult(exitCode: 127, stdout: "", stderr: "Python backend not found at \(self.projectDir)"))
+                completion(BackendResult(exitCode: 127, stdout: "", stderr: err))
             }
             return
         }
