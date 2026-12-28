@@ -300,6 +300,7 @@ struct WeekendPlanningView: View {
                 }
                 .onHover { hoverStay.isHovered = $0 }
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Spacer()
@@ -424,11 +425,13 @@ struct WeekendPlanningView: View {
                 Text(detail)
                     .font(TransitType.label(10.5, weight: .medium))
                     .foregroundStyle(ink.opacity(0.78))
-                    .lineLimit(2)
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 28, alignment: .topLeading)
             }
             .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 164, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 176, maxHeight: .infinity, alignment: .topLeading)
             .chromaticGlass(in: shape, tint: tint, tintOpacity: hovered ? 0.42 : 0.30, interactive: true)
             .offset(y: hovered ? -2.5 : 0)
             .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.74), value: hovered)
@@ -1167,21 +1170,34 @@ struct SettingsView: View {
                 statusRow("Last sync", "\(relativeSyncString(from: snapshot.sync.synced_at)) · \(snapshot.sync.record_count) records", snapshot.sync.stale ? TransitPalette.statusPending : TransitPalette.statusMuted)
                 statusRow("Scheduler", snapshot.automation.scheduler_loaded ? "Running (every 15 min)" : "Stopped (LaunchAgent unloaded)", snapshot.automation.scheduler_loaded ? TransitPalette.statusApproved : TransitPalette.statusMuted)
                 statusRow("Prompts", vm.draft.automation_paused ? "Paused" : "Enabled", vm.draft.automation_paused ? TransitPalette.statusPending : TransitPalette.statusApproved)
-                HStack {
+                HStack(alignment: .top, spacing: 8) {
                     Text("Weekend")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .frame(width: 110, alignment: .leading)
-                    Circle().fill(snapshot.weekend.needs_home_pass == true ? TransitPalette.statusPending : TransitPalette.statusMuted).frame(width: 5.5, height: 5.5)
-                    Text(weekendSummaryLine(snapshot.weekend))
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                    Spacer()
-                    if let onChangeWeekend {
-                        TransitTextButton(title: "Change", tint: .secondary, action: onChangeWeekend)
+                    Circle()
+                        .fill(snapshot.weekend.needs_home_pass == true ? TransitPalette.statusPending : TransitPalette.statusMuted)
+                        .frame(width: 5.5, height: 5.5)
+                        .padding(.top, 4.5)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(weekendPrimaryLine(snapshot.weekend))
+                            .font(.system(size: 11, weight: .medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let statusDetail = weekendStatusDetail(snapshot.weekend) {
+                            Text(statusDetail)
+                                .font(.system(size: 11, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    if let onResetWeekend, snapshot.weekend.decision != "unknown", snapshot.weekend.has_active_home_pass != true {
-                        TransitTextButton(title: "Reset", tint: .secondary, action: onResetWeekend)
+                    Spacer(minLength: 10)
+                    HStack(spacing: 12) {
+                        if let onChangeWeekend {
+                            TransitTextButton(title: "Change", tint: .secondary, action: onChangeWeekend)
+                        }
+                        if let onResetWeekend, snapshot.weekend.decision != "unknown", snapshot.weekend.has_active_home_pass != true {
+                            TransitTextButton(title: "Reset", tint: .secondary, action: onResetWeekend)
+                        }
                     }
                 }
             }
@@ -1365,17 +1381,24 @@ struct SettingsView: View {
         }
     }
 
-    private func weekendSummaryLine(_ w: WeekendSnapshot) -> String {
+    private func weekendPrimaryLine(_ w: WeekendSnapshot) -> String {
         let range = "\(w.friday_display) – \(w.monday_display)"
         if w.decision == "going_home" {
-            if w.has_active_home_pass == true {
-                return "Going home · \(range) · pass active"
-            }
-            return "Going home · \(range) · no pass yet"
+            return "Going home · \(range)"
         }
         if w.decision == "staying" {
-            return "Staying · \(range) · \(humanWeekendSource(w))"
+            return "Staying · \(range)"
         }
         return "Undecided · \(range)"
+    }
+
+    private func weekendStatusDetail(_ w: WeekendSnapshot) -> String? {
+        if w.decision == "going_home" {
+            return w.has_active_home_pass == true ? "Pass active" : "No pass yet"
+        }
+        if w.decision == "staying" {
+            return humanWeekendSource(w)
+        }
+        return nil
     }
 }

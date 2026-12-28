@@ -889,7 +889,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ), dark: dark)
 
             save("settings", width: 520, view: SettingsView(
-                draft: GatepassSettingsDTO(), snapshot: sample, onSave: { _, _ in }, onClose: {}
+                draft: GatepassSettingsDTO(), snapshot: sample, onChangeWeekend: {}, onResetWeekend: {}, onSave: { _, _ in }, onClose: {}
             ), dark: dark)
         }
 
