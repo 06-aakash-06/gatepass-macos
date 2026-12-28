@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-// MARK: - Menu Bar Popover
+// MARK: - Menu Bar Store (unchanged IPC contract)
 
 final class MenuBarStore: ObservableObject {
     @Published var snapshot: DashboardSnapshot? = nil
@@ -35,7 +35,7 @@ final class MenuBarStore: ObservableObject {
             switch result {
             case .success(let snap):
                 self.snapshot = snap
-                self.bannerMessage = "Synced \(snap.sync.record_count) records."
+                self.bannerMessage = "Synced \(snap.sync.record_count) portal records."
                 self.bannerIsError = false
             case .failure(let err):
                 self.bannerMessage = err.message
@@ -48,20 +48,18 @@ final class MenuBarStore: ObservableObject {
     func togglePause() {
         let next = !(snapshot?.automation.paused ?? false)
         bridge.setPaused(next) { [weak self] ok in
-            if ok {
-                self?.loadCached()
-            }
+            if ok { self?.loadCached() }
         }
     }
 
     func setWeekend(_ decision: String) {
         bridge.setWeekend(decision: decision) { [weak self] ok in
-            if ok {
-                self?.loadCached()
-            }
+            if ok { self?.loadCached() }
         }
     }
 }
+
+// MARK: - V4 Menu Bar Popover (Swiss Editorial + Liquid Glass Controls + Digital Ticket)
 
 struct MenuBarPopoverView: View {
     @ObservedObject var store: MenuBarStore
@@ -74,265 +72,208 @@ struct MenuBarPopoverView: View {
     let onRenewAuth: () -> Void
     let onQuit: () -> Void
 
+    private var today: Date { Date() }
+
+    private var heroTicket: (ticket: TicketData, sectionLabel: String)? {
+        guard let snap = store.snapshot else { return nil }
+        if let firstUpcoming = snap.upcoming_passes.first {
+            return (TicketData.fromRecord(firstUpcoming), "01 / NEXT DEPARTURE")
+        }
+        if let planned = snap.next_planned {
+            return (TicketData.fromPlanned(planned), "01 / NEXT PLANNED (NOT SUBMITTED)")
+        }
+        return nil
+    }
+
     var body: some View {
         let snap = store.snapshot
-        VStack(alignment: .leading, spacing: 10) {
-            // Header
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [GPTheme.crimson, GPTheme.crimson.opacity(0.75)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 26, height: 26)
-                    Image(systemName: "door.left.hand.open")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                VStack(alignment: .leading, spacing: 0.5) {
-                    Text("Gatepass")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(syncSubtitle(snap))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(snap?.sync.stale == true ? GPTheme.warning : .secondary)
-                }
+        let authInfo = authDisplayStatus(snap?.auth, sync: snap?.sync)
+
+        VStack(alignment: .leading, spacing: 12) {
+            // 1. Compact Brand Header
+            HStack(alignment: .center) {
+                GPWordmark(size: 15, showSubtitle: true)
                 Spacer()
                 if let snap {
                     GPBadge(
-                        text: snap.automation.paused ? "PAUSED" : (snap.automation.scheduler_mode == "live" ? "LIVE" : "DRY RUN"),
-                        color: snap.automation.paused ? .secondary : (snap.automation.scheduler_mode == "live" ? GPTheme.crimson : GPTheme.warning)
+                        text: snap.automation.paused
+                            ? "PAUSED"
+                            : (snap.automation.scheduler_mode == "live" ? "LIVE" : "DRY RUN"),
+                        color: snap.automation.paused
+                            ? GPTheme.mercury
+                            : (snap.automation.scheduler_mode == "live" ? GPTheme.crimson : GPTheme.warning)
                     )
                 }
             }
 
-            // Status summary strip
-            HStack(spacing: 6) {
-                statusPill(
-                    title: "Auth",
-                    value: authLabel(snap?.auth.state),
-                    color: authColor(snap?.auth.state),
-                    icon: "key.fill"
-                )
-                statusPill(
-                    title: "Weekend",
-                    value: weekendLabel(snap?.weekend.decision),
-                    color: weekendColor(snap?.weekend.decision),
-                    icon: "house.fill"
-                )
-                statusPill(
-                    title: "Agent",
-                    value: snap?.automation.scheduler_loaded == true ? "Active" : "Stopped",
-                    color: snap?.automation.scheduler_loaded == true ? GPTheme.success : .secondary,
-                    icon: "clock.fill"
-                )
+            // 2. Editorial Day & Date
+            VStack(alignment: .leading, spacing: 1) {
+                Text(formatWeekdayTitle(today))
+                    .font(GPTypo.display(26, weight: .semibold))
+                    .tracking(-0.75)
+                Text(formatSwissDotDate(today))
+                    .font(GPTypo.numeral(13, weight: .light))
+                    .tracking(0.6)
+                    .foregroundStyle(GPTheme.mercury)
             }
 
-            // Pending review alert if any
+            // Pending review alert (only if real uncertain submission exists)
             if let reviews = snap?.pending_reviews, !reviews.isEmpty {
-                HStack(spacing: 7) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 10.5))
                         .foregroundStyle(GPTheme.warning)
-                    Text("\(reviews.count) submission(s) need manual review on portal.")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.primary)
+                    Text("\(reviews.count) submission(s) need manual review.")
+                        .font(.system(size: 10.5, weight: .medium))
                     Spacer()
                 }
-                .padding(8)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
                 .background(GPTheme.warning.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            // Upcoming Actual Outpasses
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text("UPCOMING PASSES")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                    Spacer()
-                    if let count = snap?.upcoming_passes.count, count > 0 {
-                        Text("\(count) active")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                if let upcoming = snap?.upcoming_passes, !upcoming.isEmpty {
-                    ForEach(upcoming.prefix(2)) { pass in
-                        GPCard(elevated: true) {
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(pass.sub_type.map { "\(pass.pass_type) · \($0)" } ?? pass.pass_type)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .lineLimit(1)
-                                    Text("\(pass.departure_display) → \(pass.return_display)")
-                                        .font(.system(size: 9.8).monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                }
-                                Spacer()
-                                GPBadge(
-                                    text: pass.status,
-                                    color: pass.status.lowercased() == "approved" ? GPTheme.success : GPTheme.warning
-                                )
-                            }
-                        }
-                    }
+            // 3. Signature Digital Ticket (Next Actual or Planned Outpass)
+            VStack(alignment: .leading, spacing: 6) {
+                if let hero = heroTicket {
+                    Text(hero.sectionLabel).gpSectionMeta()
+                    GatepassTicketView(
+                        data: hero.ticket,
+                        compact: true,
+                        expandable: true,
+                        onOpenPortal: onOpenPortal
+                    )
                 } else {
-                    GPCard {
-                        HStack(spacing: 7) {
-                            Image(systemName: "tray").font(.system(size: 11)).foregroundStyle(.tertiary)
-                            Text("No upcoming submitted passes.")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    Text("01 / NEXT DEPARTURE").gpSectionMeta()
+                    emptyTicketPlaceholder
                 }
             }
 
-            // Next Planned Automated Outpass (clearly distinguished from submitted!)
-            if let planned = snap?.next_planned {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("NEXT PLANNED (NOT SUBMITTED)")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text("\(planned.date_display) · \(planned.purpose)")
-                                    .font(.system(size: 12, weight: .semibold))
-                                GPBadge(text: "Planned", color: GPTheme.crimson, systemImage: "sparkles")
-                            }
-                            Text("\(planned.departure_display) – \(planned.return_display) · \(planned.place)")
-                                .font(.system(size: 10.5).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            Text(planned.note)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.tertiary)
+            // 4. Liquid Glass Quick Actions
+            GPGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button(action: onChangeWeekend) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "house").font(.system(size: 11, weight: .medium))
+                            Text(weekendButtonLabel(snap?.weekend.decision))
                         }
-                        Spacer()
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(10)
-                    .background(GPTheme.crimsonSoft.opacity(0.55))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(style: StrokeStyle(lineWidth: 0.9, dash: [4, 3]))
-                            .foregroundStyle(GPTheme.crimson.opacity(0.45))
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .buttonStyle(GPGlassButtonStyle())
+
+                    Button(action: onNewPass) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                            Text("Create pass")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GPPrimaryButtonStyle())
                 }
             }
 
             if let msg = store.bannerMessage {
                 Text(msg)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(store.bannerIsError ? GPTheme.crimson : .secondary)
+                    .foregroundStyle(store.bannerIsError ? GPTheme.crimson : GPTheme.mercury)
                     .lineLimit(2)
             }
 
-            Divider().opacity(0.6)
-
-            // Quick Actions
-            VStack(spacing: 1) {
-                GPActionRow(title: "Create Custom Outpass…", icon: "plus.circle", shortcut: "⌘N", action: onNewPass)
-                GPActionRow(title: "View Existing Passes…", icon: "list.bullet.rectangle", action: onViewPasses)
-                GPActionRow(title: "Change Weekend Plans…", icon: "calendar", action: onChangeWeekend)
+            // 5. Compact Passes & Utility Actions
+            VStack(alignment: .leading, spacing: 2) {
+                Text("02 / YOUR PASSES").gpSectionMeta().padding(.bottom, 2)
                 GPActionRow(
-                    title: store.isSyncing ? "Syncing Portal…" : "Refresh Portal Data",
+                    title: passRowTitle(snap),
+                    icon: "ticket",
+                    action: onViewPasses
+                )
+                GPActionRow(
+                    title: store.isSyncing ? "Syncing portal…" : "Refresh portal data",
                     icon: "arrow.clockwise",
                     shortcut: "⌘R",
                     action: store.syncPortal
                 )
                 GPActionRow(
-                    title: snap?.automation.paused == true ? "Resume Automation" : "Pause Automation",
+                    title: snap?.automation.paused == true ? "Resume automation" : "Pause automation",
                     icon: snap?.automation.paused == true ? "play.circle" : "pause.circle",
                     shortcut: "⌘P",
                     action: store.togglePause
                 )
-                Divider().opacity(0.45).padding(.vertical, 3)
-                GPActionRow(title: "Renew Authentication…", icon: "key", action: onRenewAuth)
-                GPActionRow(title: "Settings…", icon: "gearshape", shortcut: "⌘,", action: onOpenSettings)
-                GPActionRow(title: "Activity & Errors…", icon: "text.alignleft", action: onViewLogs)
-                GPActionRow(title: "Open Official Portal", icon: "arrow.up.right.square", shortcut: "⌘O", action: onOpenPortal)
-                Divider().opacity(0.45).padding(.vertical, 3)
-                GPActionRow(title: "Quit Gatepass", icon: "power", shortcut: "⌘Q", isDestructive: true, action: onQuit)
+                GPActionRow(title: "Activity & errors", icon: "text.alignleft", action: onViewLogs)
+                GPActionRow(title: "Renew authentication", icon: "key", action: onRenewAuth)
+                GPActionRow(title: "Open official portal", icon: "arrow.up.right.square", shortcut: "⌘O", action: onOpenPortal)
             }
+
+            Rectangle()
+                .fill(GPTheme.hairlineSoft)
+                .frame(height: 0.75)
+
+            // 6. Compact Footer: Real Auth/Sync/Agent status + Settings + Quit
+            HStack(spacing: 6) {
+                Circle().fill(authInfo.color).frame(width: 6, height: 6)
+                Text("\(authInfo.label) · \(relativeSyncString(from: snap?.sync.synced_at))")
+                    .font(.system(size: 10))
+                    .foregroundStyle(GPTheme.mercury)
+                    .lineLimit(1)
+                Spacer()
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Settings (⌘,)")
+
+                Button(action: onQuit) {
+                    Image(systemName: "power")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(GPTheme.crimson.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .help("Quit Gatepass (⌘Q)")
+            }
+        }
+        .padding(16)
+        .frame(width: 332)
+        .background(GPTheme.windowCanvas)
+    }
+
+    private var emptyTicketPlaceholder: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("NO ACTIVE PASS").gpSectionMeta()
+            Text("Clear schedule.")
+                .font(GPTypo.display(18, weight: .medium))
+                .tracking(-0.4)
+            Text("No upcoming submitted or planned outpass. Create one anytime.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
         }
         .padding(14)
-        .frame(width: 344)
-        .background(.regularMaterial)
-    }
-
-    private func statusPill(title: String, value: String, color: Color, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 3.5) {
-                Image(systemName: icon).font(.system(size: 8.5)).foregroundStyle(color)
-                Text(title).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.tertiary)
-            }
-            Text(value)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GPTheme.cardFill)
+        .background(GPTheme.ticketSurfaceMuted)
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(GPTheme.hairline, lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 0.9, dash: [4, 4]))
+                .foregroundStyle(GPTheme.mercury.opacity(0.35))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private func syncSubtitle(_ snap: DashboardSnapshot?) -> String {
-        guard let snap else { return "Loading local state…" }
-        if let err = snap.sync.last_error, !err.isEmpty {
-            return "Sync error · \(relativeSyncString(from: snap.sync.synced_at))"
-        }
-        return "Synced \(relativeSyncString(from: snap.sync.synced_at))"
-    }
-
-    private func authLabel(_ state: String?) -> String {
-        switch state {
-        case "authenticated": return "Signed In"
-        case "expired": return "Expired"
-        case "missing": return "Missing"
-        case "unverified": return "Unverified"
-        default: return "Unknown"
-        }
-    }
-
-    private func authColor(_ state: String?) -> Color {
-        switch state {
-        case "authenticated": return GPTheme.success
-        case "expired", "missing": return GPTheme.crimson
-        default: return GPTheme.warning
-        }
-    }
-
-    private func weekendLabel(_ d: String?) -> String {
-        switch d {
-        case "going_home": return "Going Home"
+    private func weekendButtonLabel(_ decision: String?) -> String {
+        switch decision {
+        case "going_home": return "Home"
         case "staying": return "Hostel"
-        default: return "Unset"
+        default: return "Weekend"
         }
     }
 
-    private func weekendColor(_ d: String?) -> Color {
-        switch d {
-        case "going_home": return GPTheme.crimson
-        case "staying": return GPTheme.success
-        default: return .secondary
-        }
+    private func passRowTitle(_ snap: DashboardSnapshot?) -> String {
+        let count = snap?.sync.record_count ?? 0
+        return count > 0 ? "Pass history (\(count))" : "Pass history"
     }
 }
 
-// MARK: - AppDelegate (Menu Bar, Floating Dialog Mode & Light/Dark Screenshot Mode)
+// MARK: - AppDelegate
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
@@ -360,13 +301,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupMenuBarApp()
     }
 
-    // --- Menu Bar Mode ---
     private func setupMenuBarApp() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            let img = NSImage(systemSymbolName: "door.left.hand.open", accessibilityDescription: "Gatepass")
-            img?.isTemplate = true
-            button.image = img
+            button.image = makeMenuBarTemplateIcon()
+            button.image?.accessibilityDescription = "Gatepass"
             button.target = self
             button.action = #selector(togglePopover)
         }
@@ -379,10 +318,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             rootView: MenuBarPopoverView(
                 store: store,
                 onNewPass: { [weak self] in self?.openCustomPassWindow() },
-                onViewPasses: { [weak self] in self?.openPassesWindow(tab: 0) },
+                onViewPasses: { [weak self] in self?.openPassesWindow(initialFilter: "All") },
                 onChangeWeekend: { [weak self] in self?.openWeekendWindow() },
                 onOpenSettings: { [weak self] in self?.openSettingsWindow() },
-                onViewLogs: { [weak self] in self?.openPassesWindow(tab: 1) },
+                onViewLogs: { [weak self] in self?.openPassesWindow(initialFilter: "Activity") },
                 onOpenPortal: { [weak self] in self?.openPortal() },
                 onRenewAuth: { [weak self] in self?.store.bridge.openLoginInTerminal() },
                 onQuit: { NSApp.terminate(nil) }
@@ -391,7 +330,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popover = pop
         store.loadCached()
 
-        // Local keyboard shortcuts when popover/window is focused
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if event.modifierFlags.contains(.command) {
@@ -436,7 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         auxWindow?.close()
         let hosting = NSHostingView(rootView: view)
         let fitting = hosting.fittingSize
-        let size = NSSize(width: max(360, fitting.width), height: max(180, fitting.height))
+        let size = NSSize(width: max(340, fitting.width), height: max(160, fitting.height))
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -481,8 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 onCancel: { [weak self] in self?.auxWindow?.close() },
                 onConfirmed: { [weak self] payload in
                     guard let self else { return }
-                    let isDry = vm.dryRun
-                    self.store.bridge.submitHomePass(payload, dryRun: isDry) { status, msg in
+                    self.store.bridge.submitHomePass(payload, dryRun: vm.dryRun) { status, msg in
                         let kind = (status == "submitted" || status == "dry_run") ? "success" : "error"
                         let title = status == "dry_run" ? "Dry Run Verified" : (status == "submitted" ? "Outpass Submitted" : "Request Not Submitted")
                         self.showAuxWindow(
@@ -522,18 +459,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func openSettingsWindow() {
-        let snap = store.snapshot
+        let snap = store.snapshot ?? DashboardSnapshot.previewSample()
         showAuxWindow(
             title: "Gatepass Settings",
             view: SettingsView(
-                draft: snap?.settings ?? GatepassSettingsDTO(),
-                schedulerMode: snap?.automation.scheduler_mode ?? "dry_run",
-                schedulerLoaded: snap?.automation.scheduler_loaded ?? false,
+                draft: snap.settings,
+                snapshot: snap,
                 onSave: { [weak self] updated, done in
                     self?.store.bridge.saveSettings(updated) { result in
-                        if case .success = result {
-                            self?.store.loadCached()
-                        }
+                        if case .success = result { self?.store.loadCached() }
                         done(result)
                     }
                 },
@@ -542,35 +476,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
     }
 
-    private func openPassesWindow(tab: Int) {
+    private func openPassesWindow(initialFilter: String) {
         let snap = store.snapshot ?? DashboardSnapshot.previewSample()
         showAuxWindow(
-            title: "Passes & Activity",
+            title: "Your Passes",
             view: PassesAndLogsView(
                 snapshot: snap,
-                selectedTab: tab,
+                initialFilter: initialFilter,
                 onRefresh: { [weak self] in
                     self?.store.syncPortal()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        if let fresh = self?.store.snapshot {
-                            self?.showAuxWindow(
-                                title: "Passes & Activity",
-                                view: PassesAndLogsView(
-                                    snapshot: fresh,
-                                    selectedTab: tab,
-                                    onRefresh: { self?.store.syncPortal() },
-                                    onClose: { self?.auxWindow?.close() }
-                                )
-                            )
-                        }
-                    }
                 },
+                onOpenPortal: { [weak self] in self?.openPortal() },
                 onClose: { [weak self] in self?.auxWindow?.close() }
             )
         )
     }
 
-    // --- Floating Native Dialog Mode (invoked by Python / LaunchAgent) ---
+    // --- Dialog Mode (called by Python / LaunchAgent) ---
     private func flag(_ args: [String], _ key: String) -> String? {
         guard let i = args.firstIndex(of: key), i + 1 < args.count else { return nil }
         return args[i + 1]
@@ -581,21 +503,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch type {
         case "gym":
             let target = flag(args, "--date").flatMap(parseDateString) ?? Date()
-            let dep = flag(args, "--departure-time") ?? "15:40"
-            let ret = flag(args, "--return-time") ?? "21:29"
-            let place = flag(args, "--place") ?? "Kelambakkam"
-            let purpose = flag(args, "--purpose") ?? "Gym"
-            let conditional = args.contains("--conditional")
             presentModalView(
                 title: "Gym Outpass",
                 view: GymConfirmationView(
                     targetDate: target,
-                    departureTime: dep,
-                    returnTime: ret,
-                    place: place,
-                    purpose: purpose,
+                    departureTime: flag(args, "--departure-time") ?? "15:40",
+                    returnTime: flag(args, "--return-time") ?? "21:29",
+                    place: flag(args, "--place") ?? "Kelambakkam",
+                    purpose: flag(args, "--purpose") ?? "Gym",
                     dryRun: dryRun,
-                    conditional: conditional
+                    conditional: args.contains("--conditional")
                 ) { [weak self] action in
                     self?.emitJSONAndExit(["action": action], code: 0)
                 }
@@ -710,7 +627,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         exit(code)
     }
 
-    // --- Light & Dark Screenshot Suite ---
+    // --- V4 Light & Dark Visual Verification Suite ---
     private func renderAllScreenshots(to dirPath: String) {
         let outURL = URL(fileURLWithPath: dirPath)
         try? FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
@@ -726,26 +643,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let appearanceName: NSAppearance.Name = dark ? .darkAqua : .aqua
             let appearance = NSAppearance(named: appearanceName)!
             let colorScheme: ColorScheme = dark ? .dark : .light
-            let bgColor = dark
-                ? Color(nsColor: NSColor(red: 0.13, green: 0.13, blue: 0.145, alpha: 1.0))
-                : Color(nsColor: NSColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1.0))
+            let backdrop = dark
+                ? Color(nsColor: NSColor(red: 0.04, green: 0.04, blue: 0.048, alpha: 1.0))
+                : Color(nsColor: NSColor(red: 0.87, green: 0.87, blue: 0.85, alpha: 1.0))
+
             let wrapped = view
                 .environment(\.colorScheme, colorScheme)
-                .background(bgColor)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(dark ? 0.16 : 0.10), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(dark ? 0.14 : 0.10), lineWidth: 1)
                 )
-                .padding(14)
-                .background(dark
-                    ? Color(nsColor: NSColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 1.0))
-                    : Color(nsColor: NSColor(red: 0.90, green: 0.90, blue: 0.92, alpha: 1.0)))
+                .padding(16)
+                .background(backdrop)
 
             let hosting = NSHostingView(rootView: wrapped)
             hosting.appearance = appearance
             let fitting = hosting.fittingSize
-            let size = NSSize(width: width + 28, height: max(180, fitting.height))
+            let size = NSSize(width: width + 32, height: max(180, fitting.height))
             hosting.frame = NSRect(origin: .zero, size: size)
 
             let win = NSWindow(
@@ -769,62 +684,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         for dark in [false, true] {
-            savePNG("popover", width: 344, view: MenuBarPopoverView(
+            savePNG("popover", width: 332, view: MenuBarPopoverView(
                 store: mockStore,
                 onNewPass: {}, onViewPasses: {}, onChangeWeekend: {}, onOpenSettings: {},
                 onViewLogs: {}, onOpenPortal: {}, onRenewAuth: {}, onQuit: {}
             ), dark: dark)
 
-            savePNG("gym_dialog", width: 400, view: GymConfirmationView(
+            savePNG("gym_confirm", width: 400, view: GymConfirmationView(
                 targetDate: parseDateString("2026-12-29")!,
                 departureTime: "15:40", returnTime: "21:29",
                 place: "Kelambakkam", purpose: "Gym",
                 dryRun: true, conditional: false, onDecision: { _ in }
             ), dark: dark)
 
-            savePNG("weekend_dialog", width: 440, view: WeekendPlanningView(
+            savePNG("weekend_plan", width: 452, view: WeekendPlanningView(
                 fridayDate: fri, dryRun: true, onDecision: { _ in }
             ), dark: dark)
 
-            let homeVM = HomeFormViewModel(
-                passType: "Working Day Pass", departureDate: fri, departureTime: "",
+            let builderVM = HomeFormViewModel(
+                passType: "Working Day Pass", departureDate: fri, departureTime: "14:30",
                 returnDate: mon, returnTime: "08:00", place: "Home", purpose: "Going home", dryRun: true
             )
-            savePNG("home_form", width: 452, view: HomePassFormView(
-                vm: homeVM, onCancel: {}, onConfirmed: { _ in }
+            savePNG("ticket_builder", width: 618, view: HomePassFormView(
+                vm: builderVM, onCancel: {}, onConfirmed: { _ in }
             ), dark: dark)
 
-            savePNG("confirm_dialog", width: 430, view: SubmissionConfirmView(
-                payload: HomePassSubmission(
-                    action: "submit", passType: "Working Day Pass", holidaySubtype: nil,
-                    departureDate: "2027-01-01", departureTime: "14:00",
-                    returnDate: "2027-01-04", returnTime: "08:00",
-                    place: "Home", purpose: "Going home"
-                ),
-                dryRun: true, onBack: {}, onConfirm: {}
+            savePNG("wallet_history", width: 472, view: PassesAndLogsView(
+                snapshot: sample, initialFilter: "All", expandFirstTicket: false, onRefresh: {}, onClose: {}
             ), dark: dark)
 
-            savePNG("auth_expired", width: 390, view: AuthExpiredView(
-                message: "Your Microsoft Entra ID session expired. Renew sign-in to keep portal checks working.",
-                onAction: { _ in }
+            savePNG("ticket_expanded", width: 472, view: PassesAndLogsView(
+                snapshot: sample, initialFilter: "All", expandFirstTicket: true, onRefresh: {}, onClose: {}
             ), dark: dark)
 
-            savePNG("feedback_success", width: 380, view: FeedbackView(
-                kind: "success", title: "Outpass Submitted",
-                message: "Gym outpass for Tuesday, 29 Dec 2026 was created and confirmed on the portal.",
-                onClose: {}
-            ), dark: dark)
-
-            savePNG("settings", width: 500, view: SettingsView(
-                draft: GatepassSettingsDTO(), schedulerMode: "dry_run", schedulerLoaded: false,
+            savePNG("settings", width: 512, view: SettingsView(
+                draft: GatepassSettingsDTO(), snapshot: sample,
                 onSave: { _, _ in }, onClose: {}
             ), dark: dark)
-
-            savePNG("passes", width: 510, view: PassesAndLogsView(
-                snapshot: sample, selectedTab: 0, onRefresh: {}, onClose: {}
-            ), dark: dark)
         }
-        print("Rendered all light & dark screenshots to \(dirPath)")
+        print("Rendered all V4 light & dark screenshots to \(dirPath)")
     }
 }
 

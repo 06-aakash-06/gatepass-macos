@@ -40,6 +40,7 @@ swiftc -O -module-cache-path "$CACHE" \
   -framework SwiftUI \
   -framework ServiceManagement \
   "$DIR/macos/ThemeAndModels.swift" \
+  "$DIR/macos/TicketView.swift" \
   "$DIR/macos/BackendBridge.swift" \
   "$DIR/macos/DialogsAndForms.swift" \
   "$DIR/macos/MenuBarMain.swift" \
@@ -59,9 +60,9 @@ cat <<'EOF' > "$APP/Contents/Info.plist"
     <key>CFBundleIdentifier</key>
     <string>com.example.gatepass.app</string>
     <key>CFBundleVersion</key>
-    <string>3.0.0</string>
+    <string>4.0.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>3.0</string>
+    <string>4.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
