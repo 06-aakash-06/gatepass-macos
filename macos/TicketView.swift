@@ -1,135 +1,122 @@
 import Foundation
 import SwiftUI
 
-// MARK: - Signature Component: Apple Wallet × Swiss Digital Gatepass Ticket
+// MARK: - V5 Signature: Chromatic Liquid Glass Digital Ticket & Detachable Stub
 
-enum TicketKind {
-    case gym
-    case home
-    case outing
+enum TicketLifecycle: Equatable {
+    case planned
+    case awaitingConfirmation
+    case verifying         // checking overlaps / filling form / submitting
+    case dryRunVerified    // dry-run completed cleanly (never claims submitted!)
+    case submittedPending  // acknowledged by portal
+    case pendingApproval
+    case approved
+    case completed
+    case cancelled
+    case rejected
+    case needsReview       // uncertain submission outcome — no auto retry
+    case preview           // live form draft
+    case failed(String)    // definite pre-submission failure (stub can reattach)
 
-    var accent: Color {
+    var label: String {
         switch self {
-        case .gym: return GPTheme.crimson
-        case .home: return GPTheme.homeBlue
-        case .outing: return GPTheme.outingGraphite
+        case .planned: return "Planned"
+        case .awaitingConfirmation: return "Ready to confirm"
+        case .verifying: return "Checking portal…"
+        case .dryRunVerified: return "Verified (dry run)"
+        case .submittedPending: return "Submitted · Pending"
+        case .pendingApproval: return "Pending approval"
+        case .approved: return "Approved"
+        case .completed: return "Completed"
+        case .cancelled: return "Cancelled"
+        case .rejected: return "Rejected"
+        case .needsReview: return "Needs review"
+        case .preview: return "Preview · Not submitted"
+        case .failed: return "Not submitted"
         }
     }
-
-    var symbol: String {
-        switch self {
-        case .gym: return "dumbbell"
-        case .home: return "house"
-        case .outing: return "arrow.up.right"
-        }
-    }
-
-    var defaultTitle: String {
-        switch self {
-        case .gym: return "Gym."
-        case .home: return "Home."
-        case .outing: return "Outing."
-        }
-    }
-}
-
-enum TicketStatusKind: String {
-    case planned = "PLANNED"
-    case awaitingConfirmation = "AWAITING CONFIRM"
-    case submitting = "SUBMITTING"
-    case pendingApproval = "PENDING"
-    case approved = "APPROVED"
-    case completed = "COMPLETED"
-    case cancelled = "CANCELLED"
-    case rejected = "REJECTED"
-    case uncertain = "NEEDS REVIEW"
-    case preview = "PREVIEW"
-
-    var label: String { rawValue }
 
     var symbol: String {
         switch self {
         case .planned: return "calendar"
-        case .awaitingConfirmation: return "hand.tap"
-        case .submitting: return "arrow.trianglehead.2.clockwise"
-        case .pendingApproval: return "clock"
+        case .awaitingConfirmation: return "ticket"
+        case .verifying: return "arrow.trianglehead.2.clockwise"
+        case .dryRunVerified: return "checkmark.shield"
+        case .submittedPending, .pendingApproval: return "clock"
         case .approved: return "checkmark"
         case .completed: return "checkmark.circle"
         case .cancelled: return "slash.circle"
         case .rejected: return "xmark"
-        case .uncertain: return "exclamationmark.triangle"
+        case .needsReview: return "exclamationmark.triangle"
         case .preview: return "eye"
+        case .failed: return "exclamationmark.circle"
         }
     }
 
-    var isDesaturated: Bool {
-        self == .completed || self == .cancelled || self == .rejected
-    }
-
-    var isDashed: Bool {
-        self == .planned || self == .awaitingConfirmation || self == .preview
-    }
-
-    func tint(kindAccent: Color) -> Color {
+    var isInactive: Bool {
         switch self {
-        case .approved: return GPTheme.success
-        case .pendingApproval, .uncertain: return GPTheme.warning
-        case .cancelled, .rejected: return GPTheme.mercury
-        case .completed: return GPTheme.mercury
-        case .planned, .awaitingConfirmation, .submitting: return kindAccent
-        case .preview: return GPTheme.mercury
+        case .completed, .cancelled, .rejected: return true
+        default: return false
         }
     }
 
-    static func fromPortal(_ raw: String) -> TicketStatusKind {
+    var statusColor: Color {
+        switch self {
+        case .approved, .dryRunVerified: return TransitPalette.statusApproved
+        case .pendingApproval, .submittedPending, .needsReview: return TransitPalette.statusPending
+        case .failed: return TransitPalette.statusAlert
+        case .completed, .cancelled, .rejected, .preview, .planned, .awaitingConfirmation, .verifying:
+            return TransitPalette.statusMuted
+        }
+    }
+
+    static func fromPortal(_ raw: String) -> TicketLifecycle {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "approved": return .approved
         case "pending", "pending approval": return .pendingApproval
         case "completed": return .completed
         case "cancelled", "canceled": return .cancelled
         case "rejected": return .rejected
-        case "needs_review", "needs review": return .uncertain
+        case "needs_review", "needs review": return .needsReview
         default: return .pendingApproval
         }
     }
 }
 
-struct TicketData: Identifiable {
+struct TransitTicket: Identifiable {
     let id: String
-    let kind: TicketKind
+    let category: TicketCategory
     let passType: String
     let subType: String?
-    let heroTitle: String
-    let primaryDateLabel: String
+    let title: String
+    let dateLabel: String
     let departureTime: String
-    let departureDateLabel: String
+    let departureDate: String
     let returnTime: String
-    let returnDateLabel: String
+    let returnDate: String
     let destination: String
     let purpose: String?
-    let status: TicketStatusKind
-    let rawPortalStatus: String?
+    let state: TicketLifecycle
     let approvals: String?
     let note: String?
     let isOfficialRecord: Bool
 
-    static func fromPlanned(_ p: PlannedGymSnapshot) -> TicketData {
-        let depDate = parseDateString(p.date) ?? Date()
-        return TicketData(
+    static func fromPlanned(_ p: PlannedGymSnapshot) -> TransitTicket {
+        let dep = parseDateString(p.date) ?? Date()
+        return TransitTicket(
             id: "planned-\(p.date)",
-            kind: .gym,
+            category: .gym,
             passType: p.pass_type,
             subType: nil,
-            heroTitle: p.purpose.isEmpty ? "Gym." : "\(p.purpose).",
-            primaryDateLabel: formatSwissFullDate(depDate),
+            title: p.purpose.isEmpty ? "Gym" : p.purpose,
+            dateLabel: formatEditorialDate(dep),
             departureTime: p.departure_time,
-            departureDateLabel: formatSwissShortDate(depDate),
+            departureDate: formatShortDate(dep),
             returnTime: p.return_time,
-            returnDateLabel: formatSwissShortDate(depDate),
+            returnDate: formatShortDate(dep),
             destination: p.place,
             purpose: p.purpose,
-            status: .planned,
-            rawPortalStatus: nil,
+            state: .planned,
             approvals: nil,
             note: p.note,
             isOfficialRecord: false
@@ -143,66 +130,66 @@ struct TicketData: Identifiable {
         place: String,
         purpose: String,
         conditional: Bool
-    ) -> TicketData {
-        TicketData(
-            id: "confirm-\(formatDateString(targetDate))",
-            kind: .gym,
-            passType: "Evening Out Pass",
-            subType: conditional ? "Conditional Friday" : nil,
-            heroTitle: purpose.isEmpty ? "Gym." : "\(purpose).",
-            primaryDateLabel: formatSwissFullDate(targetDate),
+    ) -> TransitTicket {
+        TransitTicket(
+            id: "gym-\(formatDateString(targetDate))",
+            category: .gym,
+            passType: conditional ? "Conditional Friday pass" : "Evening out pass",
+            subType: nil,
+            title: purpose.isEmpty ? "Gym" : purpose,
+            dateLabel: formatEditorialDate(targetDate),
             departureTime: departureTime,
-            departureDateLabel: formatSwissShortDate(targetDate),
+            departureDate: formatShortDate(targetDate),
             returnTime: returnTime,
-            returnDateLabel: formatSwissShortDate(targetDate),
+            returnDate: formatShortDate(targetDate),
             destination: place,
             purpose: purpose,
-            status: .awaitingConfirmation,
-            rawPortalStatus: nil,
+            state: .awaitingConfirmation,
             approvals: nil,
-            note: "Not yet submitted to SSN portal",
+            note: nil,
             isOfficialRecord: false
         )
     }
 
-    static func fromRecord(_ r: PassRecordSnapshot) -> TicketData {
+    static func fromRecord(_ r: PassRecordSnapshot) -> TransitTicket {
         let dep = parseISODate(r.departure_iso) ?? Date()
         let ret = parseISODate(r.return_iso) ?? dep
-        let lowerType = r.pass_type.lowercased()
-        let kind: TicketKind
-        if lowerType.contains("evening") {
-            kind = .gym
-        } else if lowerType.contains("weekend") || lowerType.contains("holiday") || lowerType.contains("working day") {
-            kind = .home
+        let lower = r.pass_type.lowercased()
+        let days = makeISTCalendar().dateComponents([.day], from: dep, to: ret).day ?? 0
+
+        let cat: TicketCategory
+        let title: String
+        if lower.contains("evening") {
+            cat = .gym
+            title = "Evening out"
+        } else if lower.contains("weekend") {
+            cat = .home
+            title = "Weekend home"
+        } else if lower.contains("holiday") {
+            cat = .home
+            title = r.sub_type ?? "Holiday"
+        } else if days >= 1 {
+            cat = .home
+            title = "Home"
         } else {
-            kind = .outing
+            cat = .outing
+            title = "Outing"
         }
-        let hero: String
-        if kind == .gym {
-            hero = "Evening Out."
-        } else if lowerType.contains("holiday") {
-            hero = "Holiday."
-        } else if lowerType.contains("weekend") {
-            hero = "Weekend."
-        } else {
-            let days = makeISTCalendar().dateComponents([.day], from: dep, to: ret).day ?? 0
-            hero = days >= 1 ? "Home." : "Outing."
-        }
-        return TicketData(
+
+        return TransitTicket(
             id: r.id,
-            kind: kind,
+            category: cat,
             passType: r.pass_type,
             subType: r.sub_type,
-            heroTitle: hero,
-            primaryDateLabel: formatSwissFullDate(dep),
+            title: title,
+            dateLabel: formatEditorialDate(dep),
             departureTime: formatTime24(dep),
-            departureDateLabel: formatSwissShortDate(dep),
+            departureDate: formatShortDate(dep),
             returnTime: formatTime24(ret),
-            returnDateLabel: formatSwissShortDate(ret),
-            destination: r.sub_type ?? (kind == .gym ? "Evening Pass" : "Multi-day Pass"),
+            returnDate: formatShortDate(ret),
+            destination: r.sub_type ?? (days >= 1 ? "Multi-day stay" : "Same-day pass"),
             purpose: nil,
-            status: TicketStatusKind.fromPortal(r.status),
-            rawPortalStatus: r.status,
+            state: TicketLifecycle.fromPortal(r.status),
             approvals: r.approvals.isEmpty ? nil : r.approvals,
             note: nil,
             isOfficialRecord: true
@@ -218,80 +205,109 @@ struct TicketData: Identifiable {
         returnTime: String,
         place: String,
         purpose: String
-    ) -> TicketData {
-        let kind: TicketKind
-        let lower = passType.lowercased()
+    ) -> TransitTicket {
+        let lowerType = passType.lowercased()
         let lowerPurpose = purpose.lowercased()
+        let cat: TicketCategory
         if lowerPurpose.contains("gym") {
-            kind = .gym
-        } else if lower.contains("working") || lower.contains("weekend") || lower.contains("holiday") || lowerPurpose.contains("home") {
-            kind = .home
+            cat = .gym
+        } else if lowerType.contains("weekend") || lowerType.contains("holiday") || lowerPurpose.contains("home") || lowerType.contains("working") {
+            cat = .home
         } else {
-            kind = .outing
+            cat = .outing
         }
         let cleanPurpose = purpose.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hero = cleanPurpose.isEmpty
-            ? kind.defaultTitle
-            : (cleanPurpose.count <= 14 ? "\(cleanPurpose)." : kind.defaultTitle)
+        let title: String
+        if cleanPurpose.isEmpty {
+            title = cat.defaultHeading()
+        } else {
+            title = cleanPurpose
+        }
         let effectiveRet = passType == "Evening Out Pass" ? departureDate : returnDate
         let cleanDep = departureTime.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanRet = returnTime.trimmingCharacters(in: .whitespacesAndNewlines)
-        return TicketData(
-            id: "draft-preview",
-            kind: kind,
+        let cleanPlace = place.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TransitTicket(
+            id: "draft-\(passType)",
+            category: cat,
             passType: passType,
             subType: passType == "Holiday Pass" ? holidaySubtype : nil,
-            heroTitle: hero,
-            primaryDateLabel: formatSwissFullDate(departureDate),
-            departureTime: cleanDep.isEmpty ? "--:--" : cleanDep,
-            departureDateLabel: formatSwissShortDate(departureDate),
-            returnTime: cleanRet.isEmpty ? "--:--" : cleanRet,
-            returnDateLabel: formatSwissShortDate(effectiveRet),
-            destination: place.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "—" : place,
+            title: title,
+            dateLabel: formatEditorialDate(departureDate),
+            departureTime: cleanDep.isEmpty ? "—:—" : cleanDep,
+            departureDate: formatShortDate(departureDate),
+            returnTime: cleanRet.isEmpty ? "—:—" : cleanRet,
+            returnDate: formatShortDate(effectiveRet),
+            destination: cleanPlace.isEmpty ? "Destination unset" : cleanPlace,
             purpose: cleanPurpose.isEmpty ? nil : cleanPurpose,
-            status: .preview,
-            rawPortalStatus: nil,
+            state: .preview,
             approvals: nil,
-            note: "Live draft — not submitted",
+            note: "Not submitted",
             isOfficialRecord: false
         )
     }
 }
 
-// MARK: - Geometric Notched Ticket Shape & Perforation
+// MARK: - Geometric Half-Ticket Shapes (matched notches on tear line!)
 
-struct TicketShape: Shape {
-    var cornerRadius: CGFloat = 12
-    var notchRadius: CGFloat = 6.5
-    var notchOffsetFromBottom: CGFloat = 54
+struct TicketBodyShape: InsettableShape {
+    var cornerRadius: CGFloat = 14
+    var notchRadius: CGFloat = 8
+    var hasRightNotch: Bool = true
+    var hasLeftNotch: Bool = false
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> TicketBodyShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
 
     func path(in rect: CGRect) -> Path {
-        let r = min(cornerRadius, min(rect.width, rect.height) / 4)
-        let ny = max(r + notchRadius + 6, rect.maxY - notchOffsetFromBottom)
+        let rc = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        let r = min(cornerRadius, min(rc.width, rc.height) * 0.35)
         let nr = notchRadius
+        let ny = rc.midY
         var p = Path()
 
-        p.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
-        p.addArc(center: CGPoint(x: rect.maxX - r, y: rect.minY + r), radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
-        // Right side notch
-        p.addLine(to: CGPoint(x: rect.maxX, y: ny - nr))
-        p.addArc(center: CGPoint(x: rect.maxX, y: ny), radius: nr, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: true)
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
-        p.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
-        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        // Left side notch
-        p.addLine(to: CGPoint(x: rect.minX, y: ny + nr))
-        p.addArc(center: CGPoint(x: rect.minX, y: ny), radius: nr, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
-        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.move(to: CGPoint(x: rc.minX + r, y: rc.minY))
+        p.addLine(to: CGPoint(x: rc.maxX - (hasRightNotch ? 0 : r), y: rc.minY))
+        if hasRightNotch {
+            // Top-right semicircular notch half + clean right edge + bottom-right notch half
+            p.addArc(center: CGPoint(x: rc.maxX, y: rc.minY), radius: nr, startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
+            p.addLine(to: CGPoint(x: rc.maxX, y: rc.maxY - nr))
+            p.addArc(center: CGPoint(x: rc.maxX, y: rc.maxY), radius: nr, startAngle: .degrees(-90), endAngle: .degrees(-180), clockwise: true)
+        } else {
+            p.addArc(center: CGPoint(x: rc.maxX - r, y: rc.minY + r), radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+            p.addLine(to: CGPoint(x: rc.maxX, y: rc.maxY - r))
+            p.addArc(center: CGPoint(x: rc.maxX - r, y: rc.maxY - r), radius: r, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        }
+        p.addLine(to: CGPoint(x: rc.minX + (hasLeftNotch ? nr : r), y: rc.maxY))
+        if hasLeftNotch {
+            p.addArc(center: CGPoint(x: rc.minX, y: rc.maxY), radius: nr, startAngle: .degrees(0), endAngle: .degrees(-90), clockwise: true)
+            p.addLine(to: CGPoint(x: rc.minX, y: rc.minY + nr))
+            p.addArc(center: CGPoint(x: rc.minX, y: rc.minY), radius: nr, startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true)
+        } else {
+            p.addArc(center: CGPoint(x: rc.minX + r, y: rc.maxY - r), radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+            p.addLine(to: CGPoint(x: rc.minX, y: ny + nr))
+            p.addLine(to: CGPoint(x: rc.minX, y: rc.minY + r))
+            p.addArc(center: CGPoint(x: rc.minX + r, y: rc.minY + r), radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        }
         p.closeSubpath()
         return p
     }
 }
 
-struct PerforatedRule: Shape {
+struct VerticalPerforation: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        return p
+    }
+}
+
+struct HorizontalPerforation: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: rect.minX, y: rect.midY))
@@ -300,240 +316,431 @@ struct PerforatedRule: Shape {
     }
 }
 
-// MARK: - Digital Gatepass Ticket View
+// MARK: - Signature Detachable Glass Ticket (Main Body + Detachable Stub)
 
-struct GatepassTicketView: View {
-    let data: TicketData
+struct DetachableGlassTicket: View {
+    let ticket: TransitTicket
+    let stubTitle: String
+    let stubAction: String
+    let isDryRun: Bool
+    var isBusy: Bool = false
+    var detachProgress: CGFloat? = nil   // Optional deterministic override (for GIF frame capture!)
+    var forceHover: Bool = false         // Optional deterministic hover state (for GIF frame capture!)
+    var onConfirm: () -> Void
+
+    @StateObject private var hover = HoverTracker()
+    @StateObject private var tear = TearAnimationState()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var activeTint: Color {
+        ticket.state.isInactive
+            ? (colorScheme == .dark ? TransitPalette.inactiveGlassDark : TransitPalette.inactiveGlassLight)
+            : ticket.category.glassTint(for: colorScheme)
+    }
+
+    private var activeInk: Color {
+        ticket.state.isInactive
+            ? (colorScheme == .dark ? TransitPalette.inactiveInkDark : TransitPalette.inactiveInkLight)
+            : ticket.category.ink(for: colorScheme)
+    }
+
+    /// 0 = attached, 1 = fully detached & faded out
+    private var progress: CGFloat {
+        if let override = detachProgress { return override }
+        return tear.detached ? 1.0 : 0.0
+    }
+
+    private var isHovered: Bool {
+        (forceHover || hover.isHovered) && progress < 0.05 && !isBusy
+    }
+
+    private var showStub: Bool {
+        if detachProgress != nil { return true }
+        switch ticket.state {
+        case .awaitingConfirmation, .preview, .failed:
+            return true
+        case .verifying:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var body: some View {
+        let notchR: CGFloat = 8.5
+        let bodyShape = TicketBodyShape(
+            cornerRadius: 15,
+            notchRadius: notchR,
+            hasRightNotch: showStub,
+            hasLeftNotch: false
+        )
+        let stubShape = TicketBodyShape(
+            cornerRadius: 15,
+            notchRadius: notchR,
+            hasRightNotch: false,
+            hasLeftNotch: true
+        )
+
+        HStack(spacing: 0) {
+            // LEFT: Main Chromatic Glass Ticket Body
+            VStack(alignment: .leading, spacing: 11) {
+                // Subtle institutional caption + category icon (no slashes, sentence case)
+                HStack(alignment: .center) {
+                    Text(headerCaption)
+                        .font(TransitType.label(10.5, weight: .medium))
+                        .foregroundStyle(activeInk.opacity(0.68))
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: ticket.category.symbolName())
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(activeInk.opacity(0.75))
+                }
+
+                // Oversized Hero Purpose / Destination
+                Text(ticket.title)
+                    .font(TransitType.display(30, weight: .semibold))
+                    .tracking(-0.9)
+                    .foregroundStyle(activeInk)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.72)
+
+                // Large Tabular Departure → Return Times
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ticket.departureTime)
+                            .font(TransitType.timeNumeral(29, weight: .light))
+                            .tracking(-0.9)
+                            .foregroundStyle(activeInk)
+                        Text(ticket.departureDate)
+                            .font(TransitType.label(10, weight: .medium))
+                            .foregroundStyle(activeInk.opacity(0.68))
+                    }
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(activeInk.opacity(0.55))
+                        .padding(.bottom, 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ticket.returnTime)
+                            .font(TransitType.timeNumeral(29, weight: .light))
+                            .tracking(-0.9)
+                            .foregroundStyle(activeInk)
+                        Text(ticket.returnDate)
+                            .font(TransitType.label(10, weight: .medium))
+                            .foregroundStyle(activeInk.opacity(0.68))
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                // Destination & real status line (independent semantic status color + icon)
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(ticket.destination)
+                            .font(TransitType.display(12.5, weight: .medium))
+                            .foregroundStyle(activeInk.opacity(0.90))
+                            .lineLimit(1)
+                        Text(ticket.dateLabel)
+                            .font(TransitType.label(9.5, weight: .regular))
+                            .foregroundStyle(activeInk.opacity(0.58))
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 4) {
+                        Image(systemName: ticket.state.symbol)
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(ticket.state.label)
+                            .font(TransitType.label(10, weight: .semibold))
+                    }
+                    .foregroundStyle(effectiveStatusInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(activeInk.opacity(colorScheme == .dark ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .chromaticGlass(in: bodyShape, tint: activeTint, tintOpacity: colorScheme == .dark ? 0.34 : 0.30)
+            .offset(x: progress * 6)
+            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.80), value: progress)
+
+            // PERFORATED TEAR SEAM + DETACHABLE GLASS STUB
+            if showStub {
+                ZStack(alignment: .leading) {
+                    // Perforation line right along the tear seam
+                    VerticalPerforation()
+                        .stroke(
+                            activeInk.opacity(isHovered ? 0.52 : 0.24),
+                            style: StrokeStyle(lineWidth: isHovered ? 1.25 : 0.9, lineCap: .round, dash: [3.2, 4.2])
+                        )
+                        .frame(width: 1.5)
+                        .padding(.vertical, notchR + 3)
+                        .opacity(Double(max(0, 1.0 - progress * 1.4)))
+
+                    // Detachable Confirmation Stub
+                    Button {
+                        guard !isBusy && progress < 0.1 else { return }
+                        if reduceMotion {
+                            tear.detached = true
+                            onConfirm()
+                        } else {
+                            withAnimation(.spring(response: 0.52, dampingFraction: 0.72)) {
+                                tear.detached = true
+                            }
+                            onConfirm()
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(isDryRun ? "Dry run" : "Confirm")
+                                .font(TransitType.label(9.5, weight: .medium))
+                                .foregroundStyle(activeInk.opacity(0.60))
+                            Spacer()
+                            Text(stubTitle)
+                                .font(TransitType.display(21, weight: .semibold))
+                                .tracking(-0.55)
+                                .foregroundStyle(activeInk)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            HStack(spacing: 3) {
+                                Text(stubAction)
+                                    .font(TransitType.label(10.5, weight: .semibold))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(activeInk)
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 16)
+                        .frame(width: 112, alignment: .leading)
+                        .frame(maxHeight: .infinity)
+                        .chromaticGlass(
+                            in: stubShape,
+                            tint: activeTint,
+                            tintOpacity: isHovered ? (colorScheme == .dark ? 0.48 : 0.42) : (colorScheme == .dark ? 0.36 : 0.32),
+                            interactive: true
+                        )
+                        .shadow(
+                            color: activeInk.opacity(isHovered ? 0.18 : 0.06),
+                            radius: isHovered ? 10 : 4,
+                            x: isHovered ? 3 : 0,
+                            y: isHovered ? 4 : 2
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy || progress > 0.1)
+                    .onHover { hover.isHovered = $0 }
+                    .accessibilityLabel("\(stubTitle). \(stubAction)")
+                    // Physical tear displacement: lift on hover, separate + drop + tilt + fade on confirm!
+                    .offset(
+                        x: (isHovered ? 3.5 : 0) + progress * 24,
+                        y: (isHovered ? -2.0 : 0) + progress * 34
+                    )
+                    .rotationEffect(
+                        .degrees((isHovered ? 1.4 : 0) + Double(progress) * 9.5),
+                        anchor: .bottomLeading
+                    )
+                    .opacity(Double(max(0, 1.0 - progress * 1.15)))
+                    .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72), value: isHovered)
+                }
+                .frame(width: 112)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: ticket.state) { _, newState in
+            // Smoothly reattach stub on definite pre-submission failure!
+            if case .failed = newState {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.76)) {
+                    tear.detached = false
+                }
+            } else if newState == .awaitingConfirmation || newState == .preview {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78)) {
+                    tear.detached = false
+                }
+            }
+        }
+    }
+
+    private var headerCaption: String {
+        if let sub = ticket.subType, !sub.isEmpty {
+            return "SSN · \(ticket.passType) · \(sub)"
+        }
+        return "SSN · \(ticket.passType)"
+    }
+
+    private var effectiveStatusInk: Color {
+        switch ticket.state {
+        case .approved, .dryRunVerified:
+            return colorScheme == .dark ? Color(red: 0.62, green: 0.96, blue: 0.70) : Color(red: 0.08, green: 0.36, blue: 0.16)
+        case .pendingApproval, .submittedPending, .needsReview:
+            return colorScheme == .dark ? Color(red: 1.0, green: 0.84, blue: 0.46) : Color(red: 0.48, green: 0.27, blue: 0.0)
+        case .failed:
+            return TransitPalette.statusAlert
+        default:
+            return activeInk.opacity(0.88)
+        }
+    }
+}
+
+final class TearAnimationState: ObservableObject {
+    @Published var detached = false
+}
+
+// MARK: - Wallet Compact / Expandable Chromatic Glass Ticket
+
+struct GlassWalletTicket: View {
+    let ticket: TransitTicket
     var compact: Bool = false
     var expandable: Bool = true
     var initiallyExpanded: Bool = false
     var onOpenPortal: (() -> Void)? = nil
 
-    @StateObject private var expandBox: ExpandState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var expand: ExpandState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
-        data: TicketData,
+        ticket: TransitTicket,
         compact: Bool = false,
         expandable: Bool = true,
         initiallyExpanded: Bool = false,
         onOpenPortal: (() -> Void)? = nil
     ) {
-        self.data = data
+        self.ticket = ticket
         self.compact = compact
         self.expandable = expandable
         self.initiallyExpanded = initiallyExpanded
         self.onOpenPortal = onOpenPortal
-        self._expandBox = StateObject(wrappedValue: ExpandState(expanded: initiallyExpanded))
+        self._expand = StateObject(wrappedValue: ExpandState(expanded: initiallyExpanded))
     }
 
-    private var accentColor: Color {
-        data.status.isDesaturated ? GPTheme.mercury : data.kind.accent
+    private var tint: Color {
+        ticket.state.isInactive
+            ? (colorScheme == .dark ? TransitPalette.inactiveGlassDark : TransitPalette.inactiveGlassLight)
+            : ticket.category.glassTint(for: colorScheme)
     }
 
-    private var statusColor: Color {
-        data.status.tint(kindAccent: data.kind.accent)
-    }
-
-    private var notchBottomOffset: CGFloat {
-        expandBox.isExpanded ? 54 : (compact ? 46 : 52)
+    private var ink: Color {
+        ticket.state.isInactive
+            ? (colorScheme == .dark ? TransitPalette.inactiveInkDark : TransitPalette.inactiveInkLight)
+            : ticket.category.ink(for: colorScheme)
     }
 
     var body: some View {
-        let shape = TicketShape(cornerRadius: 12, notchRadius: 6, notchOffsetFromBottom: notchBottomOffset)
+        let shape = RoundedRectangle(cornerRadius: compact ? 12 : 14, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            // Top semantic color bar (restrained Swiss edge)
-            Rectangle()
-                .fill(accentColor.opacity(data.status.isDesaturated ? 0.45 : 0.95))
-                .frame(height: 3.0)
-                .padding(.horizontal, 10)
-
-            // Main Ticket Body
-            VStack(alignment: .leading, spacing: compact ? 8 : 11) {
-                // Header row: Institutional label + Pass Type + Symbol
+            // Top summary row
+            VStack(alignment: .leading, spacing: compact ? 6 : 9) {
                 HStack(alignment: .center) {
-                    Text(headerLine)
-                        .gpSectionMeta()
+                    Text(ticket.passType)
+                        .font(TransitType.label(10, weight: .medium))
+                        .foregroundStyle(ink.opacity(0.68))
                         .lineLimit(1)
                     Spacer()
-                    Image(systemName: data.kind.symbol)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(accentColor.opacity(0.85))
-                }
-
-                // Editorial Hero Title + Date
-                HStack(alignment: .firstTextBaseline) {
-                    Text(data.heroTitle)
-                        .font(GPTypo.display(compact ? 22 : 27, weight: .semibold))
-                        .tracking(-0.7)
-                        .foregroundStyle(data.status.isDesaturated ? .secondary : .primary)
-                        .strikethrough(data.status == .cancelled || data.status == .rejected, color: GPTheme.mercury.opacity(0.7))
-                    Spacer()
-                    Text(data.primaryDateLabel)
-                        .font(GPTypo.meta(9.5))
-                        .tracking(0.6)
-                        .foregroundStyle(GPTheme.mercury)
-                        .monospacedDigit()
-                }
-
-                // Oversized Departure → Return Times
-                HStack(alignment: .center, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("DEPARTURE").gpSectionMeta()
-                        Text(data.departureTime)
-                            .font(GPTypo.numeral(compact ? 25 : 31, weight: .light))
-                            .tracking(-0.9)
-                            .foregroundStyle(data.departureTime == "--:--" ? GPTheme.mercury.opacity(0.55) : (data.status.isDesaturated ? .secondary : .primary))
-                        Text(data.departureDateLabel)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .tracking(0.4)
-                            .foregroundStyle(GPTheme.mercury)
-                            .monospacedDigit()
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: compact ? 11 : 13, weight: .regular))
-                        .foregroundStyle(accentColor.opacity(0.75))
-                        .padding(.top, 10)
-                    Spacer(minLength: 8)
-                    VStack(alignment: .trailing, spacing: 1.5) {
-                        Text("RETURN").gpSectionMeta()
-                        Text(data.returnTime)
-                            .font(GPTypo.numeral(compact ? 25 : 31, weight: .light))
-                            .tracking(-0.9)
-                            .foregroundStyle(data.returnTime == "--:--" ? GPTheme.mercury.opacity(0.55) : (data.status.isDesaturated ? .secondary : .primary))
-                        Text(data.returnDateLabel)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .tracking(0.4)
-                            .foregroundStyle(GPTheme.mercury)
-                            .monospacedDigit()
-                    }
-                }
-
-                // Expanded detail section (reveals only real backend metadata)
-                if expandBox.isExpanded {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Rectangle()
-                            .fill(GPTheme.hairlineSoft)
-                            .frame(height: 0.75)
-                        HStack(alignment: .top, spacing: 16) {
-                            detailCell("RECORD SOURCE", data.isOfficialRecord ? "SSN Portal" : "Local Draft / Plan")
-                            if let approvals = data.approvals {
-                                detailCell("APPROVALS", approvals)
-                            }
-                            if let purpose = data.purpose {
-                                detailCell("PURPOSE", purpose)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        if let note = data.note, !note.isEmpty {
-                            Text(note)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                        }
-                        if data.isOfficialRecord, let onOpenPortal {
-                            HStack {
-                                Spacer()
-                                Button {
-                                    onOpenPortal()
-                                } label: {
-                                    Label("View on SSN Portal", systemImage: "arrow.up.right")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(accentColor)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .padding(.top, 2)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-            .padding(.horizontal, compact ? 14 : 16)
-            .padding(.top, compact ? 11 : 13)
-            .padding(.bottom, compact ? 11 : 13)
-
-            // Perforated Divider aligned with Ticket Edge Notches
-            PerforatedRule()
-                .stroke(
-                    GPTheme.mercury.opacity(0.32),
-                    style: StrokeStyle(lineWidth: 0.9, lineCap: .round, dash: [3, 4])
-                )
-                .frame(height: 1)
-                .padding(.horizontal, 12)
-
-            // Lower Stub: Destination + Explicit Status (text + icon, never color alone)
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(data.isOfficialRecord ? "TYPE DETAIL" : "DESTINATION").gpSectionMeta()
-                    Text(data.destination)
-                        .font(GPTypo.display(compact ? 11.5 : 12.5, weight: .medium))
-                        .foregroundStyle(data.status.isDesaturated ? .secondary : .primary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("STATUS").gpSectionMeta()
                     HStack(spacing: 3.5) {
-                        Image(systemName: data.status.symbol)
-                            .renderingMode(.template)
+                        Image(systemName: ticket.state.symbol)
                             .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(statusColor)
-                        Text(data.status.label)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .tracking(0.55)
-                            .foregroundColor(statusColor)
+                        Text(ticket.state.label)
+                            .font(TransitType.label(9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(ink.opacity(ticket.state.isInactive ? 0.78 : 0.92))
+                }
+
+                HStack(alignment: .firstTextBaseline) {
+                    Text(ticket.title)
+                        .font(TransitType.display(compact ? 19 : 24, weight: .semibold))
+                        .tracking(-0.6)
+                        .foregroundStyle(ink)
+                        .strikethrough(ticket.state == .cancelled || ticket.state == .rejected, color: ink.opacity(0.5))
+                        .lineLimit(1)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Text(ticket.departureTime)
+                            .font(TransitType.timeNumeral(compact ? 17 : 22, weight: .light))
+                            .foregroundStyle(ink)
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(ink.opacity(0.5))
+                        Text(ticket.returnTime)
+                            .font(TransitType.timeNumeral(compact ? 17 : 22, weight: .light))
+                            .foregroundStyle(ink)
+                    }
+                }
+
+                HStack {
+                    Text("\(ticket.departureDate) to \(ticket.returnDate)")
+                        .font(TransitType.label(9.5, weight: .regular))
+                        .foregroundStyle(ink.opacity(0.64))
+                    Spacer()
+                    if expandable {
+                        Image(systemName: expand.isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(ink.opacity(0.45))
                     }
                 }
             }
-            .padding(.horizontal, compact ? 14 : 16)
-            .frame(height: compact ? 45 : 51)
+            .padding(.horizontal, compact ? 13 : 16)
+            .padding(.vertical, compact ? 11 : 13)
+
+            if expand.isExpanded {
+                HorizontalPerforation()
+                    .stroke(ink.opacity(0.24), style: StrokeStyle(lineWidth: 0.9, dash: [3, 4]))
+                    .frame(height: 1)
+                    .padding(.horizontal, 12)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 18) {
+                        metaItem("Source", ticket.isOfficialRecord ? "SSN Portal" : "Local plan")
+                        metaItem("Category", ticket.destination)
+                        if let approvals = ticket.approvals {
+                            metaItem("Approvals", approvals)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    if let note = ticket.note {
+                        Text(note)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(ink.opacity(0.76))
+                    }
+                    if ticket.isOfficialRecord, let onOpenPortal {
+                        HStack {
+                            Spacer()
+                            Button {
+                                onOpenPortal()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text("Open portal record")
+                                    Image(systemName: "arrow.up.right")
+                                }
+                                .font(TransitType.label(10.5, weight: .semibold))
+                                .foregroundStyle(ink)
+                                .underline()
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, compact ? 13 : 16)
+                .padding(.vertical, 10)
+                .transition(.opacity)
+            }
         }
-        .background(data.status.isDesaturated ? GPTheme.ticketSurfaceMuted : GPTheme.ticketSurface)
-        .clipShape(shape)
-        .overlay(
-            shape.stroke(
-                data.status.isDashed ? accentColor.opacity(0.45) : GPTheme.hairline,
-                style: data.status.isDashed
-                    ? StrokeStyle(lineWidth: 1.0, dash: [4, 3])
-                    : StrokeStyle(lineWidth: 0.75)
-            )
-        )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.075),
-            radius: compact ? 6 : 10,
-            x: 0,
-            y: compact ? 2 : 4
-        )
+        .chromaticGlass(in: shape, tint: tint, tintOpacity: ticket.state.isInactive ? 0.16 : 0.30)
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06), radius: compact ? 5 : 8, x: 0, y: 2)
         .contentShape(shape)
         .onTapGesture {
             guard expandable else { return }
-            if reduceMotion {
-                expandBox.isExpanded.toggle()
-            } else {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    expandBox.isExpanded.toggle()
-                }
-            }
+            if reduceMotion { expand.isExpanded.toggle() }
+            else { withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { expand.isExpanded.toggle() } }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(data.heroTitle) \(data.passType), departing \(data.departureDateLabel) at \(data.departureTime), returning \(data.returnDateLabel) at \(data.returnTime), status \(data.status.label)")
+        .accessibilityLabel("\(ticket.title), \(ticket.passType), \(ticket.departureDate) \(ticket.departureTime) to \(ticket.returnDate) \(ticket.returnTime), \(ticket.state.label)")
     }
 
-    private var headerLine: String {
-        if let sub = data.subType, !sub.isEmpty {
-            return "SSN / \(data.passType.uppercased()) · \(sub.uppercased())"
-        }
-        return "SSN / \(data.passType.uppercased())"
-    }
-
-    private func detailCell(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1.5) {
-            Text(label).gpSectionMeta()
-            Text(value)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.primary)
+    private func metaItem(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(TransitType.label(9, weight: .medium)).foregroundStyle(ink.opacity(0.58))
+            Text(value).font(TransitType.label(11, weight: .medium)).foregroundStyle(ink)
         }
     }
 }
