@@ -1,0 +1,44 @@
+name: macOS Swift Build Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-check:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inspect macOS and Swift SDK environment
+        id: sdk
+        run: |
+          sw_vers
+          swiftc --version
+          if grep -rq "GlassEffectContainer" "$(xcrun --show-sdk-path)/System/Library/Frameworks/SwiftUICore.framework" 2>/dev/null; then
+            echo "liquid_glass=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "liquid_glass=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Hosted runner SDK does not include macOS 26+ Liquid Glass APIs; skipping full SwiftUI Glass build."
+          fi
+
+      - name: Type-check and build Gatepass.app (when Liquid Glass SDK is available)
+        if: steps.sdk.outputs.liquid_glass == 'true'
+        run: |
+          python3 -m venv .venv
+          chmod +x macos/build_app.sh
+          bash macos/build_app.sh
+          codesign --verify --verbose=1 Gatepass.app
+
+      - name: Verify Swift syntax of standalone icon generator (fallback check)
+        if: steps.sdk.outputs.liquid_glass != 'true'
+        run: |
+          swiftc -typecheck macos/generate_icon.swift
+          swiftc -typecheck macos/BackendBridge.swift
