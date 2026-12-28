@@ -1,0 +1,16 @@
+{
+  "gym_departure_time": "15:40",
+  "gym_return_time": "21:29",
+  "gym_place": "Kelambakkam",
+  "gym_purpose": "Gym",
+  "gym_days": [0, 1, 2, 3],
+  "weekend_prompt_day": 2,
+  "weekend_prompt_time": "20:00",
+  "retry_interval_minutes": 60,
+  "default_home_pass_type": "Working Day Pass",
+  "default_home_return_time": "08:00",
+  "default_home_place": "Home",
+  "default_home_purpose": "Going home",
+  "notifications_enabled": true,
+  "automation_paused": false
+}

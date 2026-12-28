@@ -1,0 +1,30 @@
+{
+  "synced_at": "2027-01-04T09:00:00+05:30",
+  "authenticated": true,
+  "record_count": 2,
+  "last_error": null,
+  "records": [
+    {
+      "pass_type": "Evening Out Pass",
+      "sub_type": null,
+      "departure_iso": "2027-01-05T15:40:00+05:30",
+      "return_iso": "2027-01-05T21:29:00+05:30",
+      "departure_display": "Tue, 05 Jan · 03:40 PM",
+      "return_display": "Tue, 05 Jan · 09:29 PM",
+      "status": "Approved",
+      "approvals": "Hostel",
+      "is_blocking": true
+    },
+    {
+      "pass_type": "Working Day Pass",
+      "sub_type": null,
+      "departure_iso": "2027-01-08T14:00:00+05:30",
+      "return_iso": "2027-01-11T08:00:00+05:30",
+      "departure_display": "Fri, 08 Jan · 02:00 PM",
+      "return_display": "Mon, 11 Jan · 08:00 AM",
+      "status": "Pending",
+      "approvals": "Awaiting mentor",
+      "is_blocking": true
+    }
+  ]
+}

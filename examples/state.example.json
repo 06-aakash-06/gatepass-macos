@@ -1,0 +1,23 @@
+{
+  "schema_version": 2,
+  "gym": {
+    "2027-01-05": {
+      "status": "skipped",
+      "explicit_skip": true,
+      "source": "user_dialog",
+      "timestamp": "2027-01-04T20:15:00+05:30"
+    }
+  },
+  "weekend": {
+    "2027-01-08": {
+      "decision": "staying",
+      "status": "decided",
+      "source": "user_dialog",
+      "timestamp": "2027-01-06T20:30:00+05:30"
+    }
+  },
+  "notifications": {},
+  "meta": {
+    "migrated_from_history": false
+  }
+}
