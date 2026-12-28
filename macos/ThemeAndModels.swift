@@ -2,233 +2,380 @@ import AppKit
 import Foundation
 import SwiftUI
 
-// MARK: - V4 Design System: Liquid Glass × Swiss Typography × Digital Tickets
+// MARK: - V5 Glass Transit Design System
+// Genuine chromatic Liquid Glass × Expressive Swiss Typography × Physical Tickets
 
-enum GPTheme {
-    // Foundational Brand Palette
-    // Crimson #B51D40 | Carbon #141416 | Mercury #88888E | Paper #F3F3F0
-    static let crimsonHex = NSColor(red: 0.710, green: 0.114, blue: 0.251, alpha: 1.0) // #B51D40
-    static let crimsonDark = NSColor(red: 0.875, green: 0.265, blue: 0.390, alpha: 1.0)
-    static let carbonHex = NSColor(red: 0.078, green: 0.078, blue: 0.086, alpha: 1.0)  // #141416
-    static let mercuryHex = NSColor(red: 0.533, green: 0.533, blue: 0.557, alpha: 1.0) // #88888E
-    static let paperHex = NSColor(red: 0.953, green: 0.953, blue: 0.941, alpha: 1.0)   // #F3F3F0
+enum TransitPalette {
+    // Ticket Category Semantic Identities
+    // Gym: yellow-green / pale chartreuse / soft botanical green + deep forest ink (#294B17)
+    static let gymGlassLight = Color(red: 0.78, green: 0.92, blue: 0.44)
+    static let gymGlassDark = Color(red: 0.46, green: 0.68, blue: 0.24)
+    static let gymInkLight = Color(red: 0.161, green: 0.294, blue: 0.090) // #294B17
+    static let gymInkDark = Color(red: 0.88, green: 0.97, blue: 0.72)
 
-    static let crimson = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? crimsonDark : crimsonHex
-    })
-    static let crimsonSoft = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? crimsonDark.withAlphaComponent(0.18)
-            : crimsonHex.withAlphaComponent(0.10)
-    })
+    // Home: warm peach / apricot / muted rose + deep burgundy plum (#702C40)
+    static let homeGlassLight = Color(red: 0.97, green: 0.74, blue: 0.66)
+    static let homeGlassDark = Color(red: 0.72, green: 0.40, blue: 0.44)
+    static let homeInkLight = Color(red: 0.439, green: 0.173, blue: 0.251) // #702C40
+    static let homeInkDark = Color(red: 1.00, green: 0.87, blue: 0.84)
 
-    static let carbon = Color(nsColor: carbonHex)
-    static let mercury = Color(nsColor: mercuryHex)
-    static let paper = Color(nsColor: paperHex)
+    // Other Outings: lavender / periwinkle / soft optical blue + deep indigo (#343477)
+    static let outingGlassLight = Color(red: 0.72, green: 0.75, blue: 0.96)
+    static let outingGlassDark = Color(red: 0.36, green: 0.40, blue: 0.72)
+    static let outingInkLight = Color(red: 0.204, green: 0.204, blue: 0.467) // #343477
+    static let outingInkDark = Color(red: 0.86, green: 0.88, blue: 1.00)
 
-    // Semantic Ticket Colors
-    static let homeBlue = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.37, green: 0.56, blue: 0.78, alpha: 1.0) // Muted midnight blue (dark)
-            : NSColor(red: 0.14, green: 0.25, blue: 0.40, alpha: 1.0) // Muted midnight blue (light)
-    })
-    static let outingGraphite = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.62, green: 0.62, blue: 0.65, alpha: 1.0)
-            : NSColor(red: 0.24, green: 0.24, blue: 0.27, alpha: 1.0)
-    })
+    // Inactive / Cancelled / Rejected: desaturated smoke glass + graphite ink
+    static let inactiveGlassLight = Color(red: 0.80, green: 0.81, blue: 0.82)
+    static let inactiveGlassDark = Color(red: 0.30, green: 0.31, blue: 0.33)
+    static let inactiveInkLight = Color(red: 0.30, green: 0.31, blue: 0.33)
+    static let inactiveInkDark = Color(red: 0.76, green: 0.77, blue: 0.79)
 
-    // Tactile Ticket Surface (intentionally opaque paper/carbon, NOT glass!)
-    static let ticketSurface = Color(nsColor: NSColor(name: nil) { app in
+    // Status accent colors (independent from ticket category color)
+    static let statusApproved = Color(nsColor: NSColor(name: nil) { app in
         app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.125, green: 0.125, blue: 0.135, alpha: 1.0)
-            : NSColor(red: 0.992, green: 0.992, blue: 0.986, alpha: 1.0)
+            ? NSColor(red: 0.44, green: 0.88, blue: 0.58, alpha: 1)
+            : NSColor(red: 0.08, green: 0.42, blue: 0.22, alpha: 1)
     })
-    static let ticketSurfaceMuted = Color(nsColor: NSColor(name: nil) { app in
+    static let statusPending = Color(nsColor: NSColor(name: nil) { app in
         app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.105, green: 0.105, blue: 0.112, alpha: 1.0)
-            : NSColor(red: 0.953, green: 0.953, blue: 0.941, alpha: 1.0) // #F3F3F0
+            ? NSColor(red: 0.98, green: 0.76, blue: 0.34, alpha: 1)
+            : NSColor(red: 0.58, green: 0.34, blue: 0.02, alpha: 1)
     })
-    static let windowCanvas = Color(nsColor: NSColor(name: nil) { app in
+    static let statusAlert = Color(nsColor: NSColor(name: nil) { app in
         app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.078, green: 0.078, blue: 0.086, alpha: 1.0) // #141416 Carbon
-            : NSColor(red: 0.953, green: 0.953, blue: 0.941, alpha: 1.0) // #F3F3F0 Paper
+            ? NSColor(red: 0.98, green: 0.48, blue: 0.48, alpha: 1)
+            : NSColor(red: 0.62, green: 0.14, blue: 0.18, alpha: 1)
     })
+    static let statusMuted = Color(nsColor: NSColor(name: nil) { app in
+        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0.66, alpha: 1)
+            : NSColor(white: 0.38, alpha: 1)
+    })
+}
 
-    static let ink = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.94, alpha: 1.0)
-            : carbonHex
-    })
-    static let inkSecondary = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.68, alpha: 1.0)
-            : NSColor(red: 0.36, green: 0.36, blue: 0.39, alpha: 1.0)
-    })
+enum TicketCategory: String, CaseIterable {
+    case gym
+    case home
+    case outing
 
-    static let hairline = Color.primary.opacity(0.10)
-    static let hairlineSoft = Color.primary.opacity(0.06)
+    func glassTint(for scheme: ColorScheme) -> Color {
+        switch self {
+        case .gym: return scheme == .dark ? TransitPalette.gymGlassDark : TransitPalette.gymGlassLight
+        case .home: return scheme == .dark ? TransitPalette.homeGlassDark : TransitPalette.homeGlassLight
+        case .outing: return scheme == .dark ? TransitPalette.outingGlassDark : TransitPalette.outingGlassLight
+        }
+    }
 
-    static let success = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.34, green: 0.76, blue: 0.52, alpha: 1.0)
-            : NSColor(red: 0.11, green: 0.49, blue: 0.30, alpha: 1.0)
-    })
-    static let warning = Color(nsColor: NSColor(name: nil) { app in
-        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.92, green: 0.66, blue: 0.25, alpha: 1.0)
-            : NSColor(red: 0.68, green: 0.42, blue: 0.04, alpha: 1.0)
-    })
+    func ink(for scheme: ColorScheme) -> Color {
+        switch self {
+        case .gym: return scheme == .dark ? TransitPalette.gymInkDark : TransitPalette.gymInkLight
+        case .home: return scheme == .dark ? TransitPalette.homeInkDark : TransitPalette.homeInkLight
+        case .outing: return scheme == .dark ? TransitPalette.outingInkDark : TransitPalette.outingInkLight
+        }
+    }
+
+    func symbolName() -> String {
+        switch self {
+        case .gym: return "dumbbell"
+        case .home: return "house"
+        case .outing: return "arrow.up.right"
+        }
+    }
+
+    func defaultHeading() -> String {
+        switch self {
+        case .gym: return "Gym"
+        case .home: return "Home"
+        case .outing: return "Outing"
+        }
+    }
 }
 
 // MARK: - Swiss Editorial Typography (Helvetica Neue + SF Pro controls)
 
-enum GPTypo {
+enum TransitType {
     static func display(_ size: CGFloat, weight: Font.Weight = .medium) -> Font {
         let name: String
         switch weight {
-        case .light, .ultraLight, .thin: name = "HelveticaNeue-Light"
+        case .ultraLight, .thin: name = "HelveticaNeue-UltraLight"
+        case .light: name = "HelveticaNeue-Light"
         case .semibold, .bold, .heavy, .black: name = "HelveticaNeue-Medium"
         default: name = "Helvetica Neue"
         }
         return .custom(name, size: size)
     }
 
-    static func numeral(_ size: CGFloat, weight: Font.Weight = .light) -> Font {
+    static func timeNumeral(_ size: CGFloat, weight: Font.Weight = .light) -> Font {
         display(size, weight: weight).monospacedDigit()
     }
 
-    static func meta(_ size: CGFloat = 9.0) -> Font {
-        .system(size: size, weight: .semibold)
-    }
-
-    static func control(_ size: CGFloat = 12.5, weight: Font.Weight = .medium) -> Font {
+    static func label(_ size: CGFloat = 10.5, weight: Font.Weight = .medium) -> Font {
         .system(size: size, weight: weight)
     }
 }
 
-// MARK: - Native Liquid Glass Helpers (macOS 26+ with graceful Material fallbacks)
+// MARK: - Genuine Native AppKit Window Translucency
 
-struct GPGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
-    let shape: S
-    let interactive: Bool
-    let tint: Color?
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
+struct WindowBackdrop: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .popover
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    @Environment(\.offscreenGlassPreview) private var offscreenPreview
 
-    private var edgeFill: Color {
-        if let tint { return tint.opacity(0.12) }
-        return colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.72)
+    func makeNSView(context: Context) -> NSView {
+        if offscreenPreview {
+            let v = NSView()
+            v.wantsLayer = true
+            v.layer?.backgroundColor = NSColor.clear.cgColor
+            return v
+        }
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        view.isEmphasized = false
+        return view
     }
 
-    private var rimColor: Color {
-        if let tint { return tint.opacity(0.32) }
-        return colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.11)
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let v = nsView as? NSVisualEffectView {
+            v.material = material
+            v.blendingMode = blendingMode
+        }
+    }
+}
+
+/// Environment flag used ONLY during offscreen PNG/GIF verification so we substitute
+/// real GPU-composited `NSGlassEffectView` / `NSVisualEffectView` (which cannot run in
+/// `cacheDisplay` without WindowServer) with an accurate optical-glass preview.
+/// Live app windows ALWAYS run genuine macOS 26+ `Glass.regular.tint(_:)` + `NSVisualEffectView`!
+private struct OffscreenGlassPreviewKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var offscreenGlassPreview: Bool {
+        get { self[OffscreenGlassPreviewKey.self] }
+        set { self[OffscreenGlassPreviewKey.self] = newValue }
+    }
+}
+
+/// Chromatic Liquid Glass surface for tickets, stubs and floating transit panes.
+/// Always layers the glass effect in `.background` so typography stays razor-sharp!
+struct ChromaticGlassModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color
+    let tintOpacity: Double
+    let interactive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.offscreenGlassPreview) private var offscreenPreview
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var edgeHighlight: Color {
+        colorScheme == .dark ? Color.white.opacity(0.32) : Color.white.opacity(0.90)
+    }
+
+    private var edgeShadow: Color {
+        colorScheme == .dark ? Color.black.opacity(0.26) : tint.opacity(0.30)
     }
 
     @ViewBuilder
-    func body(content: Content) -> some View {
+    private var glassBacking: some View {
         if reduceTransparency {
-            content
-                .background(tint?.opacity(0.12) ?? GPTheme.ticketSurface, in: shape)
-                .overlay(shape.strokeBorder(rimColor, lineWidth: 0.8))
+            shape.fill(tint.opacity(colorScheme == .dark ? 0.42 : 0.52))
+        } else if offscreenPreview {
+            // Optical frosted preview strictly for headless cacheDisplay verification
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            tint.opacity(colorScheme == .dark ? tintOpacity * 1.45 : tintOpacity * 1.65),
+                            tint.opacity(colorScheme == .dark ? tintOpacity * 0.95 : tintOpacity * 1.15),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(colorScheme == .dark ? 0.14 : 0.44),
+                            Color.white.opacity(0.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .center
+                    )
+                )
+            }
         } else if #available(macOS 26.0, *) {
-            content
-                .background(edgeFill, in: shape)
-                .glassEffect(resolvedGlass(), in: shape)
-                .overlay(shape.strokeBorder(rimColor, lineWidth: 0.7))
+            // Live macOS 26+ genuine Liquid Glass!
+            ZStack {
+                Color.clear
+                    .glassEffect(resolvedGlass(), in: shape)
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            tint.opacity(colorScheme == .dark ? tintOpacity * 0.95 : tintOpacity),
+                            tint.opacity(colorScheme == .dark ? tintOpacity * 0.55 : tintOpacity * 0.62),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            }
         } else {
-            content
-                .background(edgeFill, in: shape)
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(rimColor, lineWidth: 0.7))
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(tint.opacity(tintOpacity))
+            }
         }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(glassBacking)
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [edgeHighlight, edgeShadow],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.95
+                )
+            )
     }
 
     @available(macOS 26.0, *)
     private func resolvedGlass() -> Glass {
-        let base = interactive ? Glass.regular.interactive() : Glass.regular
-        if let tint {
-            return base.tint(tint)
-        }
-        return base
+        let base = Glass.regular.tint(tint.opacity(colorScheme == .dark ? 0.46 : 0.50))
+        return interactive ? base.interactive() : base
     }
 }
 
 extension View {
-    func gpGlassSurface<S: InsettableShape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
-        modifier(GPGlassSurfaceModifier(shape: shape, interactive: interactive, tint: tint))
-    }
-
-    func gpSectionMeta() -> some View {
-        self
-            .font(GPTypo.meta(9.0))
-            .tracking(0.95)
-            .textCase(.uppercase)
-            .foregroundStyle(GPTheme.mercury)
+    func chromaticGlass<S: InsettableShape>(
+        in shape: S,
+        tint: Color,
+        tintOpacity: Double = 0.28,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(ChromaticGlassModifier(shape: shape, tint: tint, tintOpacity: tintOpacity, interactive: interactive))
     }
 }
 
-/// Native GlassEffectContainer wrapper on macOS 26+, transparent passthrough on older macOS.
-struct GPGlassGroup<Content: View>: View {
-    var spacing: CGFloat = 8
+struct TransitGlassGroup<Content: View>: View {
+    var spacing: CGFloat = 6
     @ViewBuilder var content: Content
 
     var body: some View {
         if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) {
-                content
-            }
+            GlassEffectContainer(spacing: spacing) { content }
         } else {
             content
         }
     }
 }
 
-/// Monochrome template menu bar icon (ticket + gate arch silhouette) rendered cleanly at @2x.
+// MARK: - Editorial Controls (No pill buttons, no generic pink buttons)
+
+struct TransitTextButton: View {
+    let title: String
+    var systemImage: String? = nil
+    var tint: Color = .primary
+    var weight: Font.Weight = .medium
+    var underlineOnHover: Bool = true
+    let action: () -> Void
+
+    @StateObject private var hover = HoverTracker()
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4.5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                Text(title)
+                    .font(TransitType.label(11.5, weight: weight))
+                    .underline(underlineOnHover && hover.isHovered)
+            }
+            .foregroundStyle(hover.isHovered ? tint : tint.opacity(0.84))
+            .contentShape(Rectangle())
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.isHovered = $0 }
+    }
+}
+
+struct TransitIconButton: View {
+    let systemImage: String
+    let help: String
+    var tint: Color = .secondary
+    let action: () -> Void
+
+    @StateObject private var hover = HoverTracker()
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(hover.isHovered ? .primary : tint)
+                .frame(width: 24, height: 24)
+                .background(hover.isHovered ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+        .onHover { hover.isHovered = $0 }
+    }
+}
+
+final class HoverTracker: ObservableObject {
+    @Published var isHovered = false
+}
+
+/// Restrained monochrome template menu bar icon (notched ticket silhouette).
 func makeMenuBarTemplateIcon() -> NSImage {
-    let size = NSSize(width: 18, height: 18)
+    let size = NSSize(width: 19, height: 16)
     let img = NSImage(size: size, flipped: false) { rect in
-        let tw: CGFloat = 11.5
-        let th: CGFloat = 14.5
+        let tw: CGFloat = 15.5
+        let th: CGFloat = 10.2
         let tx = (rect.width - tw) / 2.0
         let ty = (rect.height - th) / 2.0
-        let nr: CGFloat = 1.65
-        let ny = ty + th * 0.36
-        let r: CGFloat = 2.1
+        let r: CGFloat = 1.9
+        let nr: CGFloat = 1.45
+        let splitX = tx + tw * 0.68
 
         let path = NSBezierPath()
         path.move(to: NSPoint(x: tx + r, y: ty))
+        path.line(to: NSPoint(x: splitX - nr, y: ty))
+        path.appendArc(withCenter: NSPoint(x: splitX, y: ty), radius: nr, startAngle: 180, endAngle: 0, clockwise: true)
         path.line(to: NSPoint(x: tx + tw - r, y: ty))
         path.appendArc(withCenter: NSPoint(x: tx + tw - r, y: ty + r), radius: r, startAngle: 270, endAngle: 0, clockwise: false)
-        path.line(to: NSPoint(x: tx + tw, y: ny - nr))
-        path.appendArc(withCenter: NSPoint(x: tx + tw, y: ny), radius: nr, startAngle: 270, endAngle: 90, clockwise: true)
         path.line(to: NSPoint(x: tx + tw, y: ty + th - r))
         path.appendArc(withCenter: NSPoint(x: tx + tw - r, y: ty + th - r), radius: r, startAngle: 0, endAngle: 90, clockwise: false)
+        path.line(to: NSPoint(x: splitX + nr, y: ty + th))
+        path.appendArc(withCenter: NSPoint(x: splitX, y: ty + th), radius: nr, startAngle: 0, endAngle: 180, clockwise: true)
         path.line(to: NSPoint(x: tx + r, y: ty + th))
         path.appendArc(withCenter: NSPoint(x: tx + r, y: ty + th - r), radius: r, startAngle: 90, endAngle: 180, clockwise: false)
-        path.line(to: NSPoint(x: tx, y: ny + nr))
-        path.appendArc(withCenter: NSPoint(x: tx, y: ny), radius: nr, startAngle: 90, endAngle: 270, clockwise: true)
         path.line(to: NSPoint(x: tx, y: ty + r))
         path.appendArc(withCenter: NSPoint(x: tx + r, y: ty + r), radius: r, startAngle: 180, endAngle: 270, clockwise: false)
         path.close()
 
         NSColor.labelColor.setStroke()
-        path.lineWidth = 1.35
+        path.lineWidth = 1.25
         path.stroke()
 
-        // Inner minimalist doorway arch
-        let aw: CGFloat = 4.6
-        let ab: CGFloat = ny + 1.9
-        let ar = aw / 2.0
-        let arch = NSBezierPath()
-        arch.move(to: NSPoint(x: rect.midX - ar, y: ab))
-        arch.line(to: NSPoint(x: rect.midX - ar, y: ab + 2.8))
-        arch.appendArc(withCenter: NSPoint(x: rect.midX, y: ab + 2.8), radius: ar, startAngle: 180, endAngle: 0, clockwise: true)
-        arch.line(to: NSPoint(x: rect.midX + ar, y: ab))
-        arch.close()
-        NSColor.labelColor.setFill()
-        arch.fill()
+        // Crisp perforation tick inside ticket
+        let perf = NSBezierPath()
+        perf.move(to: NSPoint(x: splitX, y: ty + nr + 0.9))
+        perf.line(to: NSPoint(x: splitX, y: ty + th - nr - 0.9))
+        perf.setLineDash([1.3, 1.5], count: 2, phase: 0)
+        perf.lineWidth = 1.0
+        perf.stroke()
 
         return true
     }
@@ -236,146 +383,20 @@ func makeMenuBarTemplateIcon() -> NSImage {
     return img
 }
 
-// MARK: - Brand Wordmark & Reusable Controls
+// MARK: - Wordmark (restrained lowercase)
 
-struct GPWordmark: View {
-    var size: CGFloat = 15
-    var showSubtitle: Bool = false
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            HStack(spacing: 0) {
-                Text("gatepass")
-                    .font(GPTypo.display(size, weight: .semibold))
-                    .tracking(-0.45)
-                    .foregroundStyle(.primary)
-                Text(".")
-                    .font(GPTypo.display(size, weight: .semibold))
-                    .foregroundStyle(GPTheme.crimson)
-            }
-            if showSubtitle {
-                Text("/ SSN")
-                    .gpSectionMeta()
-            }
-        }
-    }
-}
-
-struct GPBadge: View {
-    let text: String
-    var color: Color = GPTheme.crimson
-    var systemImage: String? = nil
+struct TransitWordmark: View {
+    var size: CGFloat = 14
 
     var body: some View {
-        HStack(spacing: 3.5) {
-            if let icon = systemImage {
-                Image(systemName: icon)
-                    .font(.system(size: 8.5, weight: .bold))
-            }
-            Text(text.uppercased())
-                .font(.system(size: 8.5, weight: .semibold))
-                .tracking(0.55)
-                .lineLimit(1)
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 6.5)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.12))
-        .overlay(Capsule().strokeBorder(color.opacity(0.24), lineWidth: 0.6))
-        .clipShape(Capsule())
+        Text("gatepass")
+            .font(TransitType.display(size, weight: .semibold))
+            .tracking(-0.4)
+            .foregroundStyle(.primary)
     }
 }
 
-struct GPPrimaryButtonStyle: ButtonStyle {
-    var color: Color = GPTheme.crimson
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        let base = configuration.label
-            .font(GPTypo.control(12, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(color.opacity(configuration.isPressed ? 0.80 : 1.0))
-            .clipShape(Capsule())
-        if reduceMotion {
-            base
-        } else {
-            base
-                .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-        }
-    }
-}
-
-struct GPGlassButtonStyle: ButtonStyle {
-    var isDestructive: Bool = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    func makeBody(configuration: Configuration) -> some View {
-        let textColor: Color = isDestructive ? GPTheme.crimson : (colorScheme == .dark ? Color.white.opacity(0.92) : GPTheme.carbon)
-        let label = configuration.label
-            .font(GPTypo.control(12, weight: .medium))
-            .foregroundColor(textColor)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6.5)
-            .gpGlassSurface(in: Capsule(), interactive: true, tint: isDestructive ? GPTheme.crimson : nil)
-        if reduceMotion {
-            label
-        } else {
-            label
-                .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-        }
-    }
-}
-
-// Keep secondary alias for compatibility
-typealias GPSecondaryButtonStyle = GPGlassButtonStyle
-
-final class HoverBox: ObservableObject {
-    @Published var isHovered: Bool = false
-}
-
-struct GPActionRow: View {
-    let title: String
-    let icon: String
-    var shortcut: String? = nil
-    var isDestructive: Bool = false
-    let action: () -> Void
-
-    @StateObject private var hover = HoverBox()
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(isDestructive ? GPTheme.crimson : (hover.isHovered ? GPTheme.crimson : GPTheme.mercury))
-                    .frame(width: 15, alignment: .center)
-                Text(title)
-                    .font(GPTypo.control(12, weight: .regular))
-                    .foregroundStyle(isDestructive ? GPTheme.crimson : .primary)
-                Spacer()
-                if let shortcut {
-                    Text(shortcut)
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(GPTheme.mercury)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(hover.isHovered ? Color.primary.opacity(0.065) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover.isHovered = $0 }
-    }
-}
-
-// MARK: - IST Helpers & Validation
+// MARK: - IST Helpers & Validation (preserved from V4)
 
 let istTimeZone = TimeZone(identifier: "Asia/Kolkata")!
 let gpPassTypes = ["Working Day Pass", "Weekend Pass", "Holiday Pass", "Evening Out Pass"]
@@ -413,24 +434,20 @@ func formatDateString(_ date: Date) -> String {
     makeDateFormatter("yyyy-MM-dd").string(from: date)
 }
 
-func formatHumanDate(_ date: Date) -> String {
-    makeDateFormatter("EEE, dd MMM yyyy").string(from: date)
+func formatEditorialDate(_ date: Date) -> String {
+    makeDateFormatter("d MMM yyyy").string(from: date)
 }
 
-func formatSwissShortDate(_ date: Date) -> String {
-    makeDateFormatter("EEE / dd MMM").string(from: date).uppercased()
+func formatShortDate(_ date: Date) -> String {
+    makeDateFormatter("EEE, d MMM").string(from: date)
 }
 
-func formatSwissFullDate(_ date: Date) -> String {
-    makeDateFormatter("dd MMM yyyy").string(from: date).uppercased()
+func formatWeekday(_ date: Date) -> String {
+    makeDateFormatter("EEEE").string(from: date)
 }
 
-func formatSwissDotDate(_ date: Date) -> String {
-    makeDateFormatter("dd.MM.yyyy").string(from: date)
-}
-
-func formatWeekdayTitle(_ date: Date) -> String {
-    makeDateFormatter("EEEE").string(from: date) + "."
+func formatDayMonth(_ date: Date) -> String {
+    makeDateFormatter("d MMMM").string(from: date)
 }
 
 func formatTime24(_ date: Date) -> String {
@@ -438,7 +455,7 @@ func formatTime24(_ date: Date) -> String {
 }
 
 func formatLongDate(_ date: Date) -> String {
-    makeDateFormatter("EEEE, dd MMMM yyyy").string(from: date)
+    makeDateFormatter("EEEE, d MMMM yyyy").string(from: date)
 }
 
 func parseTimeHM(_ str: String) -> (Int, Int)? {
@@ -471,46 +488,56 @@ func combineDateAndTime(date: Date, hm: (Int, Int)) -> Date? {
 func relativeSyncString(from iso: String?) -> String {
     guard let iso, let date = parseISODate(iso) else { return "Never synced" }
     let secs = max(0, Int(Date().timeIntervalSince(date)))
-    if secs < 45 { return "Just now" }
+    if secs < 45 { return "just now" }
     if secs < 3600 { return "\(secs / 60)m ago" }
     if secs < 86400 { return "\(secs / 3600)h ago" }
     return "\(secs / 86400)d ago"
 }
 
-/// Explicitly distinguish freshly verified auth from cached auth status.
-func authDisplayStatus(_ auth: AuthSnapshot?, sync: SyncSnapshot?) -> (label: String, detail: String, color: Color) {
-    guard let auth else { return ("Unknown", "No local status", GPTheme.mercury) }
+func authFreshness(_ auth: AuthSnapshot?, sync: SyncSnapshot?) -> (label: String, detail: String, color: Color, isFresh: Bool) {
+    guard let auth else { return ("Unknown", "No local status", TransitPalette.statusMuted, false) }
     switch auth.state {
     case "missing":
-        return ("Missing", "Run login.py to sign in", GPTheme.crimson)
+        return ("Sign-in missing", "Run login.py to authenticate", TransitPalette.statusAlert, false)
     case "expired":
-        return ("Expired", "Session rejected by portal", GPTheme.crimson)
+        return ("Session expired", "Renew Microsoft sign-in", TransitPalette.statusAlert, false)
     case "unverified":
-        return ("Unverified", "auth.json present, not yet checked", GPTheme.warning)
+        return ("Unverified", "auth.json present, not yet checked", TransitPalette.statusPending, false)
     case "authenticated":
         if let iso = auth.last_checked, let dt = parseISODate(iso) {
-            let ageMinutes = Date().timeIntervalSince(dt) / 60.0
-            if ageMinutes <= 15 && sync?.last_error == nil {
-                return ("Verified", "Fresh portal check (\(Int(max(1, ageMinutes)))m ago)", GPTheme.success)
+            let mins = Date().timeIntervalSince(dt) / 60.0
+            if mins <= 15 && sync?.last_error == nil {
+                return ("Verified", "Checked \(Int(max(1, mins)))m ago", TransitPalette.statusApproved, true)
             }
-            return ("Cached OK", "Last verified \(relativeSyncString(from: iso))", GPTheme.mercury)
+            return ("Cached sign-in", "Last verified \(relativeSyncString(from: iso))", TransitPalette.statusMuted, false)
         }
-        return ("Cached OK", "Cached session state", GPTheme.mercury)
+        return ("Cached sign-in", "From cached session", TransitPalette.statusMuted, false)
     default:
-        return ("Unknown", "Check portal sync", GPTheme.mercury)
+        return ("Unknown", "Refresh portal to check", TransitPalette.statusMuted, false)
     }
+}
+
+func weekendFallbackNote(for friday: Date, now: Date = Date()) -> String {
+    let cal = makeISTCalendar()
+    if cal.isDate(now, inSameDayAs: friday) {
+        return "Decides today's gym eligibility"
+    }
+    if let thursday = cal.date(byAdding: .day, value: -1, to: friday), cal.isDate(now, inSameDayAs: thursday) {
+        return "Offers Friday gym for \(formatShortDate(friday))"
+    }
+    return "Sets Friday gym plan for \(formatShortDate(friday))"
 }
 
 func portalRuleHint(for passType: String) -> String {
     switch passType {
     case "Working Day Pass":
-        return "Mentor approval required. Monthly attendance quota applies. Min 12h advance."
+        return "Requires mentor approval. Monthly attendance quota applies. At least 12 hours ahead."
     case "Weekend Pass":
-        return "Depart Fri 15:40+, Sat, or Sun. Return before Mon 08:00. Min 12h advance."
+        return "Depart Fri 15:40 or later, Sat, or Sun. Return before Mon 08:00. At least 12 hours ahead."
     case "Holiday Pass":
-        return "Select holiday sub-type. Min 12h advance. Max 7 days ahead."
+        return "Choose a holiday sub-type. 12 hours minimum, 7 days maximum in advance."
     case "Evening Out Pass":
-        return "Same day only (return date synced). 15:40–21:30 window. Min 4h advance."
+        return "Same day only (return date synced). Between 15:40 and 21:30. At least 4 hours ahead."
     default:
         return ""
     }
@@ -531,7 +558,7 @@ func validateHomePass(
     let cal = makeISTCalendar()
 
     if place.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        errors.append("Destination / Place is required.")
+        errors.append("Destination is required.")
     }
     if purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         errors.append("Purpose is required.")
@@ -539,12 +566,12 @@ func validateHomePass(
     let depHM = parseTimeHM(departureTime)
     let retHM = parseTimeHM(returnTime)
     if departureTime.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        errors.append("Departure time is required (24-hour HH:MM, e.g. 14:30).")
+        errors.append("Enter a departure time manually (24-hour HH:MM).")
     } else if depHM == nil {
         errors.append("Departure time must be valid 24-hour HH:MM.")
     }
     if returnTime.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        errors.append("Return time is required (24-hour HH:MM, e.g. 08:00).")
+        errors.append("Return time is required (24-hour HH:MM).")
     } else if retHM == nil {
         errors.append("Return time must be valid 24-hour HH:MM.")
     }
@@ -555,7 +582,7 @@ func validateHomePass(
     else { return errors }
 
     if retDT <= depDT {
-        errors.append("Return date/time must be after departure date/time.")
+        errors.append("Return date and time must be after departure.")
     }
 
     let depMinutes = dHM.0 * 60 + dHM.1
@@ -574,11 +601,11 @@ func validateHomePass(
             errors.append("Return must be between 15:40 and 21:30.")
         }
         if advanceHours < 4.0 {
-            errors.append("Evening Out Pass requires at least 4h advance notice.")
+            errors.append("Evening Out Pass requires at least 4 hours advance notice.")
         }
     case "Working Day Pass":
         if advanceHours < 12.0 {
-            errors.append("Working Day Pass requires at least 12h advance notice.")
+            errors.append("Working Day Pass requires at least 12 hours advance notice.")
         }
     case "Weekend Pass":
         let wd = cal.component(.weekday, from: departureDate)
@@ -591,17 +618,17 @@ func validateHomePass(
         if let mondayDate = cal.date(byAdding: .day, value: daysUntilMonday, to: departureDate),
            let monCutoff = combineDateAndTime(date: mondayDate, hm: (8, 0)),
            retDT >= monCutoff {
-            errors.append("Return must be before Monday 08:00 AM.")
+            errors.append("Return must be before Monday 08:00.")
         }
         if advanceHours < 12.0 {
-            errors.append("Weekend Pass requires at least 12h advance notice.")
+            errors.append("Weekend Pass requires at least 12 hours advance notice.")
         }
     case "Holiday Pass":
         if !gpHolidaySubtypes.contains(holidaySubtype) {
-            errors.append("Select a valid Holiday Pass sub-type.")
+            errors.append("Choose a valid Holiday Pass sub-type.")
         }
         if advanceHours < 12.0 {
-            errors.append("Holiday Pass requires at least 12h advance notice.")
+            errors.append("Holiday Pass requires at least 12 hours advance notice.")
         }
         if advanceHours > 7.0 * 24.0 {
             errors.append("Holiday Pass cannot be requested more than 7 days ahead.")
@@ -612,7 +639,7 @@ func validateHomePass(
     return errors
 }
 
-// MARK: - IPC Data Models (unchanged contract mirroring gatepass/ipc.py)
+// MARK: - Preserved IPC Data Models (exact contract with gatepass/ipc.py)
 
 struct AuthSnapshot: Codable {
     let state: String
@@ -736,16 +763,24 @@ struct BackendResult {
     let stderr: String
 }
 
-// MARK: - Preview Sample Data (used ONLY by --render-screenshots)
+// MARK: - Internally Consistent Preview Fixtures (ONLY for --render-screenshots / GIF demo)
 
 extension DashboardSnapshot {
     static func previewSample() -> DashboardSnapshot {
+        // Consistent with gatepass/ipc.py: a pending Fri-Mon Working Day Pass
+        // sets weekend.decision = "going_home" with source "portal (Working Day Pass)".
         DashboardSnapshot(
-            generated_at: "2026-12-28T11:10:00+05:30",
-            auth: AuthSnapshot(state: "authenticated", file_exists: true, last_checked: "2026-12-28T10:59:00+05:30"),
-            sync: SyncSnapshot(synced_at: "2026-12-28T10:59:00+05:30", record_count: 68, stale: false, last_error: nil),
+            generated_at: "2026-12-28T11:30:00+05:30",
+            auth: AuthSnapshot(state: "authenticated", file_exists: true, last_checked: "2026-12-28T11:24:00+05:30"),
+            sync: SyncSnapshot(synced_at: "2026-12-28T11:24:00+05:30", record_count: 68, stale: false, last_error: nil),
             automation: AutomationSnapshot(paused: false, scheduler_loaded: false, scheduler_mode: "dry_run", plist_exists: true),
-            weekend: WeekendSnapshot(friday: "2027-01-01", friday_display: "Fri, 01 Jan", monday_display: "Mon, 04 Jan", decision: "unknown", source: "not decided"),
+            weekend: WeekendSnapshot(
+                friday: "2027-01-01",
+                friday_display: "Fri, 1 Jan",
+                monday_display: "Mon, 4 Jan",
+                decision: "going_home",
+                source: "portal (Working Day Pass)"
+            ),
             next_planned: PlannedGymSnapshot(
                 date: "2026-12-29",
                 date_display: "Tuesday, 29 Dec",
@@ -766,10 +801,10 @@ extension DashboardSnapshot {
                     sub_type: nil,
                     departure_iso: "2027-01-01T14:00:00+05:30",
                     return_iso: "2027-01-04T08:00:00+05:30",
-                    departure_display: "Fri, 01 Jan · 02:00 PM",
-                    return_display: "Mon, 04 Jan · 08:00 AM",
+                    departure_display: "Fri, 1 Jan · 14:00",
+                    return_display: "Mon, 4 Jan · 08:00",
                     status: "Pending",
-                    approvals: "Awaiting Mentor",
+                    approvals: "Awaiting mentor",
                     is_blocking: true
                 ),
             ],
@@ -779,10 +814,10 @@ extension DashboardSnapshot {
                     sub_type: nil,
                     departure_iso: "2027-01-01T14:00:00+05:30",
                     return_iso: "2027-01-04T08:00:00+05:30",
-                    departure_display: "Fri, 01 Jan · 02:00 PM",
-                    return_display: "Mon, 04 Jan · 08:00 AM",
+                    departure_display: "Fri, 1 Jan · 14:00",
+                    return_display: "Mon, 4 Jan · 08:00",
                     status: "Pending",
-                    approvals: "Awaiting Mentor",
+                    approvals: "Awaiting mentor",
                     is_blocking: true
                 ),
                 PassRecordSnapshot(
@@ -790,10 +825,10 @@ extension DashboardSnapshot {
                     sub_type: nil,
                     departure_iso: "2026-12-28T15:40:00+05:30",
                     return_iso: "2026-12-28T21:29:00+05:30",
-                    departure_display: "Mon, 28 Dec · 03:40 PM",
-                    return_display: "Mon, 28 Dec · 09:29 PM",
+                    departure_display: "Mon, 28 Dec · 15:40",
+                    return_display: "Mon, 28 Dec · 21:29",
                     status: "Cancelled",
-                    approvals: "Hostel",
+                    approvals: "Cancelled",
                     is_blocking: false
                 ),
                 PassRecordSnapshot(
@@ -801,10 +836,10 @@ extension DashboardSnapshot {
                     sub_type: nil,
                     departure_iso: "2026-12-24T14:00:00+05:30",
                     return_iso: "2026-12-28T08:00:00+05:30",
-                    departure_display: "Thu, 24 Dec · 02:00 PM",
-                    return_display: "Mon, 28 Dec · 08:00 AM",
+                    departure_display: "Thu, 24 Dec · 14:00",
+                    return_display: "Mon, 28 Dec · 08:00",
                     status: "Approved",
-                    approvals: "Mentor · Warden",
+                    approvals: "Mentor, Warden",
                     is_blocking: true
                 ),
                 PassRecordSnapshot(
@@ -812,8 +847,8 @@ extension DashboardSnapshot {
                     sub_type: "Declared Holiday",
                     departure_iso: "2026-11-27T08:00:00+05:30",
                     return_iso: "2026-12-14T18:00:00+05:30",
-                    departure_display: "Fri, 27 Nov · 08:00 AM",
-                    return_display: "Mon, 14 Dec · 06:00 PM",
+                    departure_display: "Fri, 27 Nov · 08:00",
+                    return_display: "Mon, 14 Dec · 18:00",
                     status: "Completed",
                     approvals: "Warden",
                     is_blocking: true
@@ -823,17 +858,28 @@ extension DashboardSnapshot {
                     sub_type: nil,
                     departure_iso: "2026-11-13T16:30:00+05:30",
                     return_iso: "2026-11-16T07:30:00+05:30",
-                    departure_display: "Fri, 13 Nov · 04:30 PM",
-                    return_display: "Mon, 16 Nov · 07:30 AM",
+                    departure_display: "Fri, 13 Nov · 16:30",
+                    return_display: "Mon, 16 Nov · 07:30",
                     status: "Rejected",
-                    approvals: "Mentor rejected",
+                    approvals: "Rejected by mentor",
                     is_blocking: false
+                ),
+                PassRecordSnapshot(
+                    pass_type: "Working Day Pass",
+                    sub_type: nil,
+                    departure_iso: "2026-11-10T16:00:00+05:30",
+                    return_iso: "2026-11-10T20:30:00+05:30",
+                    departure_display: "Tue, 10 Nov · 16:00",
+                    return_display: "Tue, 10 Nov · 20:30",
+                    status: "Completed",
+                    approvals: "Mentor",
+                    is_blocking: true
                 ),
             ],
             pending_reviews: [],
             settings: GatepassSettingsDTO(),
             recent_logs: [
-                LogLineItem(level: "info", text: "[2026-12-28 10:59:12 IST] Mode: DRY RUN"),
+                LogLineItem(level: "info", text: "[2026-12-28 11:24:00 IST] Mode: DRY RUN"),
                 LogLineItem(level: "info", text: "Records checked: 68"),
                 LogLineItem(level: "info", text: "No action: Gym 2026-12-28 explicitly skipped."),
             ]
