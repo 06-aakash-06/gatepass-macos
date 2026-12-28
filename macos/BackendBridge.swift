@@ -185,8 +185,8 @@ final class BackendBridge {
         }
     }
 
-    func setWeekend(decision: String, completion: @escaping (Bool) -> Void) {
-        run(args: ["--set-weekend", "current", decision]) { res in
+    func setWeekend(friday: String = "current", decision: String, completion: @escaping (Bool) -> Void) {
+        run(args: ["--set-weekend", friday, decision]) { res in
             completion(res.exitCode == 0)
         }
     }

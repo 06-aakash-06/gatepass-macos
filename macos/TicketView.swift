@@ -234,9 +234,9 @@ struct TransitTicket: Identifiable {
             subType: passType == "Holiday Pass" ? holidaySubtype : nil,
             title: title,
             dateLabel: formatEditorialDate(departureDate),
-            departureTime: cleanDep.isEmpty ? "—:—" : cleanDep,
+            departureTime: cleanDep.isEmpty ? "--:--" : cleanDep,
             departureDate: formatShortDate(departureDate),
-            returnTime: cleanRet.isEmpty ? "—:—" : cleanRet,
+            returnTime: cleanRet.isEmpty ? "--:--" : cleanRet,
             returnDate: formatShortDate(effectiveRet),
             destination: cleanPlace.isEmpty ? "Destination unset" : cleanPlace,
             purpose: cleanPurpose.isEmpty ? nil : cleanPurpose,
@@ -324,6 +324,8 @@ struct DetachableGlassTicket: View {
     let stubAction: String
     let isDryRun: Bool
     var isBusy: Bool = false
+    var stubEnabled: Bool = true
+    var disabledStubLabel: String = "Fix fields"
     var detachProgress: CGFloat? = nil   // Optional deterministic override (for GIF frame capture!)
     var forceHover: Bool = false         // Optional deterministic hover state (for GIF frame capture!)
     var onConfirm: () -> Void
@@ -352,7 +354,7 @@ struct DetachableGlassTicket: View {
     }
 
     private var isHovered: Bool {
-        (forceHover || hover.isHovered) && progress < 0.05 && !isBusy
+        stubEnabled && (forceHover || hover.isHovered) && progress < 0.05 && !isBusy
     }
 
     private var showStub: Bool {
@@ -479,7 +481,7 @@ struct DetachableGlassTicket: View {
 
                     // Detachable Confirmation Stub
                     Button {
-                        guard !isBusy && progress < 0.1 else { return }
+                        guard stubEnabled && !isBusy && progress < 0.1 else { return }
                         if reduceMotion {
                             tear.detached = true
                             onConfirm()
@@ -491,24 +493,24 @@ struct DetachableGlassTicket: View {
                         }
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(isDryRun ? "Dry run" : "Confirm")
+                            Text(stubEnabled ? (isDryRun ? "Dry run" : "Confirm") : "Incomplete")
                                 .font(TransitType.label(9.5, weight: .medium))
-                                .foregroundStyle(activeInk.opacity(0.60))
+                                .foregroundStyle(activeInk.opacity(stubEnabled ? 0.60 : 0.45))
                             Spacer()
                             Text(stubTitle)
                                 .font(TransitType.display(21, weight: .semibold))
                                 .tracking(-0.55)
-                                .foregroundStyle(activeInk)
+                                .foregroundStyle(activeInk.opacity(stubEnabled ? 1.0 : 0.42))
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             HStack(spacing: 3) {
-                                Text(stubAction)
+                                Text(stubEnabled ? stubAction : disabledStubLabel)
                                     .font(TransitType.label(10.5, weight: .semibold))
-                                Image(systemName: "arrow.up.right")
+                                Image(systemName: stubEnabled ? "arrow.up.right" : "exclamationmark.circle")
                                     .font(.system(size: 9.5, weight: .bold))
                             }
-                            .foregroundStyle(activeInk)
+                            .foregroundStyle(activeInk.opacity(stubEnabled ? 1.0 : 0.46))
                         }
                         .padding(.horizontal, 13)
                         .padding(.vertical, 16)
@@ -516,21 +518,21 @@ struct DetachableGlassTicket: View {
                         .frame(maxHeight: .infinity)
                         .chromaticGlass(
                             in: stubShape,
-                            tint: activeTint,
-                            tintOpacity: isHovered ? (colorScheme == .dark ? 0.48 : 0.42) : (colorScheme == .dark ? 0.36 : 0.32),
-                            interactive: true
+                            tint: stubEnabled ? activeTint : (colorScheme == .dark ? TransitPalette.inactiveGlassDark : TransitPalette.inactiveGlassLight),
+                            tintOpacity: stubEnabled ? (isHovered ? (colorScheme == .dark ? 0.48 : 0.42) : (colorScheme == .dark ? 0.36 : 0.32)) : 0.14,
+                            interactive: stubEnabled
                         )
                         .shadow(
-                            color: activeInk.opacity(isHovered ? 0.18 : 0.06),
-                            radius: isHovered ? 10 : 4,
-                            x: isHovered ? 3 : 0,
-                            y: isHovered ? 4 : 2
+                            color: activeInk.opacity(stubEnabled && isHovered ? 0.18 : 0.05),
+                            radius: stubEnabled && isHovered ? 10 : 3,
+                            x: stubEnabled && isHovered ? 3 : 0,
+                            y: stubEnabled && isHovered ? 4 : 2
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(isBusy || progress > 0.1)
+                    .disabled(!stubEnabled || isBusy || progress > 0.1)
                     .onHover { hover.isHovered = $0 }
-                    .accessibilityLabel("\(stubTitle). \(stubAction)")
+                    .accessibilityLabel(stubEnabled ? "\(stubTitle). \(stubAction)" : "\(stubTitle). Disabled: \(disabledStubLabel)")
                     // Physical tear displacement: lift on hover, separate + drop + tilt + fade on confirm!
                     .offset(
                         x: (isHovered ? 3.5 : 0) + progress * 24,
@@ -626,6 +628,13 @@ struct GlassWalletTicket: View {
             : ticket.category.ink(for: colorScheme)
     }
 
+    private var dateRangeLabel: String {
+        if ticket.departureDate == ticket.returnDate {
+            return ticket.departureDate
+        }
+        return "\(ticket.departureDate) to \(ticket.returnDate)"
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: compact ? 12 : 14, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
@@ -668,7 +677,7 @@ struct GlassWalletTicket: View {
                 }
 
                 HStack {
-                    Text("\(ticket.departureDate) to \(ticket.returnDate)")
+                    Text(dateRangeLabel)
                         .font(TransitType.label(9.5, weight: .regular))
                         .foregroundStyle(ink.opacity(0.64))
                     Spacer()
@@ -734,7 +743,7 @@ struct GlassWalletTicket: View {
             else { withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { expand.isExpanded.toggle() } }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(ticket.title), \(ticket.passType), \(ticket.departureDate) \(ticket.departureTime) to \(ticket.returnDate) \(ticket.returnTime), \(ticket.state.label)")
+        .accessibilityLabel("\(ticket.title), \(ticket.passType), \(ticket.departureDate == ticket.returnDate ? "\(ticket.departureDate) \(ticket.departureTime) to \(ticket.returnTime)" : "\(ticket.departureDate) \(ticket.departureTime) to \(ticket.returnDate) \(ticket.returnTime)"), \(ticket.state.label)")
     }
 
     private func metaItem(_ title: String, _ value: String) -> some View {

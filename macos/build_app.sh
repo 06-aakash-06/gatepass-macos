@@ -60,9 +60,9 @@ cat <<'EOF' > "$APP/Contents/Info.plist"
     <key>CFBundleIdentifier</key>
     <string>com.example.gatepass.app</string>
     <key>CFBundleVersion</key>
-    <string>5.0.0</string>
+    <string>5.1.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>5.0</string>
+    <string>5.1</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>

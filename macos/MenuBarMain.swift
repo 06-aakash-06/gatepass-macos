@@ -52,9 +52,22 @@ final class MenuBarStore: ObservableObject {
         }
     }
 
-    func setWeekend(_ decision: String) {
-        bridge.setWeekend(decision: decision) { [weak self] ok in
-            if ok { self?.loadCached() }
+    func setWeekend(friday: String = "current", _ decision: String, completion: ((Bool) -> Void)? = nil) {
+        bridge.setWeekend(friday: friday, decision: decision) { [weak self] ok in
+            guard let self else {
+                completion?(ok)
+                return
+            }
+            if ok {
+                self.bridge.fetchDashboard { result in
+                    if case .success(let snap) = result {
+                        self.snapshot = snap
+                    }
+                    completion?(true)
+                }
+            } else {
+                completion?(false)
+            }
         }
     }
 }
@@ -135,6 +148,19 @@ struct MenuBarPopoverView: View {
                         .foregroundStyle(TransitPalette.statusPending)
                     Text("\(reviews.count) request needs manual review")
                         .font(.system(size: 11, weight: .medium))
+                }
+            }
+
+            if let w = snap?.weekend, w.decision == "going_home", w.has_active_home_pass != true {
+                HStack(spacing: 6) {
+                    Image(systemName: "house")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(TransitPalette.statusPending)
+                    Text("Going home \(w.friday_display) · pass not applied")
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer()
+                    TransitTextButton(title: "Build", tint: .primary, weight: .semibold, action: onNewPass)
                 }
             }
 
@@ -225,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keyMonitor: Any?
     private var isDialogMode = false
     private var dialogExited = false
+    private var dialogPendingWeekendAction: String? = nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = Array(CommandLine.arguments.dropFirst())
@@ -240,12 +267,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         if let idx = args.firstIndex(of: "--dialog"), idx + 1 < args.count {
+            setupMainMenu()
             isDialogMode = true
             runDialogMode(type: args[idx + 1], args: args)
             return
         }
 
+        setupMainMenu()
         setupMenuBarApp()
+    }
+
+    /// Standard AppKit main menu so native responder-chain editing shortcuts
+    /// (Cmd+A, Cmd+C, Cmd+V, Cmd+X, Cmd+Z, Cmd+Shift+Z) work in every text field
+    /// across both menu bar windows and standalone --dialog windows.
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // Application menu
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About Gatepass", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: "Quit Gatepass", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        // Edit menu (First Responder actions — zero fragile global key interception)
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(NSMenuItem.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        editMenu.addItem(NSMenuItem.separator())
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        // Window menu (Cmd+W to close active window)
+        let winItem = NSMenuItem()
+        let winMenu = NSMenu(title: "Window")
+        winMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        winItem.submenu = winMenu
+        mainMenu.addItem(winItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupMenuBarApp() {
@@ -319,14 +389,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func showTranslucentWindow<V: View>(title: String, view: V) {
-        closePopover()
-        auxWindow?.close()
+    /// Build a floating translucent NSWindow with consistent continuous rounded curvature
+    /// across ALL four outer corners (eliminating sharp square upper corners from AppKit's titlebar).
+    private func makeRoundedTranslucentWindow<V: View>(
+        title: String,
+        view: V,
+        minSize: NSSize,
+        delegate: NSWindowDelegate? = nil
+    ) -> NSWindow {
         let hosting = NSHostingView(rootView: view)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+
         let fitting = hosting.fittingSize
-        let size = NSSize(width: max(340, fitting.width), height: max(160, fitting.height))
+        let size = NSSize(width: max(minSize.width, fitting.width), height: max(minSize.height, fitting.height))
+
+        let container = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        container.material = .popover
+        container.blendingMode = .behindWindow
+        container.state = .active
+        container.isEmphasized = false
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 16
+        container.layer?.cornerCurve = .continuous
+        container.layer?.masksToBounds = true
+        container.layer?.borderWidth = 0.75
+        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        container.addSubview(hosting)
+
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: container.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
 
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -341,10 +438,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
         win.hasShadow = true
-        win.contentView = hosting
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        win.standardWindowButton(.zoomButton)?.isHidden = true
+        win.contentView = container
+        if let delegate { win.delegate = delegate }
         win.isReleasedWhenClosed = false
         win.level = .floating
         win.center()
+        return win
+    }
+
+    private func showTranslucentWindow<V: View>(title: String, view: V) {
+        closePopover()
+        auxWindow?.close()
+        let win = makeRoundedTranslucentWindow(title: title, view: view, minSize: NSSize(width: 340, height: 160))
         win.makeKeyAndOrderFront(nil)
         auxWindow = win
         NSApp.activate(ignoringOtherApps: true)
@@ -376,8 +483,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 onConfirmed: { [weak self] payload in
                     guard let self else { return }
                     self.store.bridge.submitHomePass(payload, dryRun: vm.dryRun) { status, msg in
-                        let kind = (status == "submitted" || status == "dry_run") ? "success" : "error"
-                        let title = status == "dry_run" ? "Dry run verified" : (status == "submitted" ? "Outpass submitted" : "Not submitted")
+                        let kind: String
+                        let title: String
+                        switch status {
+                        case "dry_run":
+                            kind = "dry_run"
+                            title = "Dry run verified"
+                        case "submitted":
+                            kind = "success"
+                            title = "Outpass submitted"
+                        case "needs_review":
+                            kind = "warning"
+                            title = "Manual review needed"
+                        default:
+                            kind = "error"
+                            title = "Not submitted"
+                        }
                         self.showTranslucentWindow(
                             title: title,
                             view: FeedbackView(kind: kind, title: title, message: msg) {
@@ -397,20 +518,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let wd = cal.component(.weekday, from: now)
         let daysToFri = wd <= 6 ? (6 - wd) : 6
         let fri = cal.date(byAdding: .day, value: daysToFri, to: now) ?? now
+        let friKey = formatDateString(fri)
         let dryRun = store.snapshot?.automation.scheduler_mode != "live"
         showTranslucentWindow(
             title: "Weekend planner",
-            view: WeekendPlanningView(fridayDate: fri, dryRun: dryRun) { [weak self] choice in
-                guard let self else { return }
-                if choice == "going_home" {
-                    self.openCustomPassWindow()
-                } else if choice == "staying" {
-                    self.store.setWeekend("staying")
-                    self.auxWindow?.close()
-                } else {
-                    self.auxWindow?.close()
+            view: WeekendPlanningView(
+                fridayDate: fri,
+                dryRun: dryRun,
+                onPersistDecision: { [weak self] decision in
+                    // Persist IMMEDIATELY so cancelling the home pass builder never reverts going_home!
+                    self?.store.setWeekend(friday: friKey, decision)
+                },
+                onDecision: { [weak self] choice in
+                    guard let self else { return }
+                    switch choice {
+                    case "going_home_build", "going_home":
+                        self.openCustomPassWindow()
+                    default:
+                        self.auxWindow?.close()
+                    }
                 }
-            }
+            )
         )
     }
 
@@ -421,6 +549,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             view: SettingsView(
                 draft: snap.settings,
                 snapshot: snap,
+                onChangeWeekend: { [weak self] in self?.openWeekendWindow() },
+                onResetWeekend: { [weak self] in
+                    guard let self else { return }
+                    let friKey = snap.weekend.friday
+                    self.store.setWeekend(friday: friKey, "unknown") { _ in
+                        DispatchQueue.main.async {
+                            self.openSettingsWindow()
+                        }
+                    }
+                },
                 onSave: { [weak self] updated, done in
                     self?.store.bridge.saveSettings(updated) { result in
                         if case .success = result { self?.store.loadCached() }
@@ -477,9 +615,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let fri = flag(args, "--friday").flatMap(parseDateString) ?? Date()
             presentModalView(
                 title: "Weekend planner",
-                view: WeekendPlanningView(fridayDate: fri, dryRun: dryRun) { [weak self] action in
-                    self?.emitJSONAndExit(["action": action], code: 0)
-                }
+                view: WeekendPlanningView(
+                    fridayDate: fri,
+                    dryRun: dryRun,
+                    onPersistDecision: { [weak self] decision in
+                        if decision == "going_home" {
+                            self?.dialogPendingWeekendAction = "going_home_later"
+                        } else if decision == "staying" {
+                            self?.dialogPendingWeekendAction = "staying"
+                        }
+                    },
+                    onDecision: { [weak self] action in
+                        self?.emitJSONAndExit(["action": action], code: 0)
+                    }
+                )
             )
 
         case "home":
@@ -543,28 +692,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func presentModalView<V: View>(title: String, view: V) {
-        let hosting = NSHostingView(rootView: view)
-        hosting.wantsLayer = true
-        hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        let fitting = hosting.fittingSize
-        let win = NSWindow(
-            contentRect: NSRect(origin: .zero, size: NSSize(width: max(360, fitting.width), height: max(150, fitting.height))),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+        let win = makeRoundedTranslucentWindow(
+            title: title,
+            view: view,
+            minSize: NSSize(width: 360, height: 150),
+            delegate: self
         )
-        win.title = title
-        win.isOpaque = false
-        win.backgroundColor = .clear
-        win.titlebarAppearsTransparent = true
-        win.titleVisibility = .hidden
-        win.isMovableByWindowBackground = true
-        win.hasShadow = true
-        win.contentView = hosting
-        win.delegate = self
-        win.isReleasedWhenClosed = false
-        win.level = .floating
-        win.center()
         win.makeKeyAndOrderFront(nil)
         auxWindow = win
         NSApp.setActivationPolicy(.regular)
@@ -573,7 +706,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         if isDialogMode && !dialogExited {
-            emitJSONAndExit(["action": "later"], code: 1)
+            let fallback = dialogPendingWeekendAction ?? "later"
+            emitJSONAndExit(["action": fallback], code: dialogPendingWeekendAction == nil ? 1 : 0)
         }
     }
 
@@ -705,12 +839,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 fridayDate: fri, dryRun: true, onDecision: { _ in }
             ), dark: dark)
 
+            save("weekend_saved_home", width: 472, view: WeekendPlanningView(
+                fridayDate: fri, dryRun: true, forcedPhase: .savedGoingHome, onDecision: { _ in }
+            ), dark: dark)
+
+            save("weekend_saved_staying", width: 472, view: WeekendPlanningView(
+                fridayDate: fri, dryRun: true, forcedPhase: .savedStaying, onDecision: { _ in }
+            ), dark: dark)
+
             let builderVM = HomeFormViewModel(
                 passType: "Working Day Pass", departureDate: fri, departureTime: "",
                 returnDate: mon, returnTime: "08:00", place: "Home", purpose: "Going home", dryRun: true
             )
             save("ticket_builder", width: 730, view: HomePassFormView(
                 vm: builderVM, onCancel: {}, onConfirmed: { _ in }
+            ), dark: dark)
+
+            let invalidVM = HomeFormViewModel(
+                passType: "Working Day Pass", departureDate: fri, departureTime: "25:99",
+                returnDate: mon, returnTime: "08:00", place: "Home", purpose: "Going home",
+                dryRun: true, showErrorsInitially: true
+            )
+            save("ticket_builder_invalid", width: 730, view: HomePassFormView(
+                vm: invalidVM, onCancel: {}, onConfirmed: { _ in }
+            ), dark: dark)
+
+            save("feedback_dry_run", width: 400, view: FeedbackView(
+                kind: "dry_run",
+                title: "Dry run verified",
+                message: "Form was filled and verified against portal rules. No request was submitted.",
+                onClose: {}
             ), dark: dark)
 
             let outingVM = HomeFormViewModel(
@@ -730,7 +888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 snapshot: sample, initialFilter: "All", expandFirstTicket: true, onRefresh: {}, onClose: {}
             ), dark: dark)
 
-            save("settings", width: 500, view: SettingsView(
+            save("settings", width: 520, view: SettingsView(
                 draft: GatepassSettingsDTO(), snapshot: sample, onSave: { _, _ in }, onClose: {}
             ), dark: dark)
         }

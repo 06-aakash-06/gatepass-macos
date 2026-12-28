@@ -32,6 +32,12 @@ enum TransitPalette {
     static let inactiveInkDark = Color(red: 0.76, green: 0.77, blue: 0.79)
 
     // Status accent colors (independent from ticket category color)
+    static let dryRunGlassLight = Color(red: 0.68, green: 0.84, blue: 0.88)
+    static let statusDryRun = Color(nsColor: NSColor(name: nil) { app in
+        app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.56, green: 0.84, blue: 0.92, alpha: 1)
+            : NSColor(red: 0.12, green: 0.36, blue: 0.44, alpha: 1)
+    })
     static let statusApproved = Color(nsColor: NSColor(name: nil) { app in
         app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(red: 0.44, green: 0.88, blue: 0.58, alpha: 1)
@@ -134,6 +140,10 @@ struct WindowBackdrop: NSViewRepresentable {
         view.blendingMode = blendingMode
         view.state = .active
         view.isEmphasized = false
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 16
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
         return view
     }
 
@@ -460,10 +470,12 @@ func formatLongDate(_ date: Date) -> String {
 
 func parseTimeHM(_ str: String) -> (Int, Int)? {
     let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-    let parts = trimmed.split(separator: ":")
+    let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
     guard parts.count == 2,
           parts[0].count >= 1, parts[0].count <= 2,
           parts[1].count == 2,
+          parts[0].allSatisfy({ $0.isNumber }),
+          parts[1].allSatisfy({ $0.isNumber }),
           let hour = Int(parts[0]),
           let minute = Int(parts[1]),
           (0...23).contains(hour),
@@ -540,6 +552,462 @@ func portalRuleHint(for passType: String) -> String {
         return "Same day only (return date synced). Between 15:40 and 21:30. At least 4 hours ahead."
     default:
         return ""
+    }
+}
+
+// MARK: - V5.1 Controls: Calendar Date Picker & 24-Hour HH:MM Time Entry
+
+final class PopoverToggleHolder: ObservableObject {
+    @Published var isOpen = false
+}
+
+struct CompactCalendarDateField: View {
+    @Binding var date: Date
+    var disabled: Bool = false
+    var onDateChanged: ((Date) -> Void)? = nil
+
+    @StateObject private var pop = PopoverToggleHolder()
+
+    var body: some View {
+        Button {
+            if !disabled { pop.isOpen.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(disabled ? .tertiary : .secondary)
+                Text(makeDateFormatter("EEE, d MMM").string(from: date))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(disabled ? .secondary : .primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5.5)
+            .frame(minWidth: 116)
+            .background(
+                Color.primary.opacity(disabled ? 0.03 : 0.065),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(disabled ? 0.04 : 0.10), lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .popover(isPresented: $pop.isOpen, arrowEdge: .bottom) {
+            VStack(spacing: 8) {
+                DatePicker("", selection: $date, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .onChange(of: date) { _, newVal in
+                        onDateChanged?(newVal)
+                        pop.isOpen = false
+                    }
+            }
+            .padding(12)
+        }
+        .accessibilityLabel("Date \(formatLongDate(date))")
+    }
+}
+
+/// Native AppKit two-segment 24-hour time field (`HH : MM`) with permanent colon,
+/// auto-advance from hour to minute (`1540` -> `15:40`, `0800` -> `08:00`),
+/// paste/delete/arrow navigation, strict validation without silent coercion,
+/// and full native Edit menu support (Cmd+A/C/V/X/Z).
+struct TimeEntryField: NSViewRepresentable {
+    @Binding var text: String
+    var isInvalid: Bool = false
+    var width: CGFloat = 78
+
+    func makeNSView(context: Context) -> TimeEntryContainerView {
+        let view = TimeEntryContainerView(width: width)
+        view.onChange = { newValue in
+            context.coordinator.lastEmitted = newValue
+            if self.text != newValue {
+                self.text = newValue
+            }
+        }
+        view.applyExternalValue(text)
+        view.setInvalid(isInvalid)
+        return view
+    }
+
+    func updateNSView(_ nsView: TimeEntryContainerView, context: Context) {
+        if context.coordinator.lastEmitted != text {
+            context.coordinator.lastEmitted = text
+            nsView.applyExternalValue(text)
+        }
+        nsView.setInvalid(isInvalid)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(initial: text)
+    }
+
+    final class Coordinator {
+        var lastEmitted: String
+        init(initial: String) { self.lastEmitted = initial }
+    }
+}
+
+final class TimeEntryContainerView: NSView, NSTextFieldDelegate {
+    let hourField = NSTextField()
+    let colonLabel = NSTextField(labelWithString: ":")
+    let minuteField = NSTextField()
+    var onChange: ((String) -> Void)?
+
+    private var prevHourLength = 0
+    private var isInternalUpdate = false
+    private let preferredWidth: CGFloat
+
+    init(width: CGFloat) {
+        self.preferredWidth = width
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 28))
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 0.75
+        updateAppearanceColors(invalid: false)
+
+        let font = NSFont(name: "HelveticaNeue", size: 13).map {
+            NSFontManager.shared.font(withFamily: $0.familyName ?? "Helvetica Neue", traits: [], weight: 5, size: 13) ?? $0
+        } ?? NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        let monoFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        _ = font
+
+        for field in [hourField, minuteField] {
+            field.isBordered = false
+            field.isBezeled = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            field.alignment = .center
+            field.font = monoFont
+            field.placeholderAttributedString = NSAttributedString(
+                string: "--",
+                attributes: [
+                    .foregroundColor: NSColor.tertiaryLabelColor,
+                    .font: monoFont,
+                ]
+            )
+            field.delegate = self
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.lineBreakMode = .byClipping
+            field.cell?.isScrollable = true
+            field.cell?.usesSingleLineMode = true
+            addSubview(field)
+        }
+
+        colonLabel.font = monoFont
+        colonLabel.textColor = .secondaryLabelColor
+        colonLabel.alignment = .center
+        colonLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(colonLabel)
+
+        hourField.nextKeyView = minuteField
+        hourField.setAccessibilityLabel("Hour (24-hour)")
+        minuteField.setAccessibilityLabel("Minute")
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: preferredWidth),
+            heightAnchor.constraint(equalToConstant: 28),
+
+            colonLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            colonLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            colonLabel.widthAnchor.constraint(equalToConstant: 8),
+
+            hourField.trailingAnchor.constraint(equalTo: colonLabel.leadingAnchor, constant: 1),
+            hourField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            hourField.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            minuteField.leadingAnchor.constraint(equalTo: colonLabel.trailingAnchor, constant: -1),
+            minuteField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            minuteField.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: preferredWidth, height: 28)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearanceColors(invalid: currentInvalid)
+    }
+
+    private var currentInvalid = false
+
+    func setInvalid(_ invalid: Bool) {
+        currentInvalid = invalid
+        updateAppearanceColors(invalid: invalid)
+    }
+
+    private func updateAppearanceColors(invalid: Bool) {
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+        if invalid {
+            layer?.borderColor = NSColor.systemRed.withAlphaComponent(0.62).cgColor
+        } else {
+            layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
+        }
+    }
+
+    func applyExternalValue(_ raw: String) {
+        isInternalUpdate = true
+        defer { isInternalUpdate = false }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            hourField.stringValue = ""
+            minuteField.stringValue = ""
+            prevHourLength = 0
+            return
+        }
+        if trimmed.contains(":") {
+            let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            hourField.stringValue = String(parts[0].prefix(2))
+            minuteField.stringValue = parts.count > 1 ? String(parts[1].prefix(2)) : ""
+        } else {
+            let digits = trimmed.filter { $0.isNumber }
+            if digits.count == 4 {
+                hourField.stringValue = String(digits.prefix(2))
+                minuteField.stringValue = String(digits.suffix(2))
+            } else {
+                hourField.stringValue = String(trimmed.prefix(2))
+                minuteField.stringValue = ""
+            }
+        }
+        prevHourLength = hourField.stringValue.count
+    }
+
+    private func emitCurrent() {
+        let hh = hourField.stringValue
+        let mm = minuteField.stringValue
+        if hh.isEmpty && mm.isEmpty {
+            onChange?("")
+        } else if mm.isEmpty {
+            onChange?("\(hh):")
+        } else {
+            onChange?("\(hh):\(mm)")
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard !isInternalUpdate, let field = obj.object as? NSTextField else { return }
+        isInternalUpdate = true
+        defer { isInternalUpdate = false }
+
+        let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Handle pasting "15:40", "8:05", "1540", or "0800" into either segment
+        if raw.contains(":") || raw.filter({ $0.isNumber }).count >= 3 {
+            if raw.contains(":") {
+                let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+                hourField.stringValue = String(parts[0].filter({ $0.isNumber }).prefix(2))
+                minuteField.stringValue = parts.count > 1 ? String(parts[1].filter({ $0.isNumber }).prefix(2)) : ""
+            } else {
+                let digits = raw.filter { $0.isNumber }
+                hourField.stringValue = String(digits.prefix(2))
+                minuteField.stringValue = String(digits.dropFirst(2).prefix(2))
+            }
+            prevHourLength = hourField.stringValue.count
+            emitCurrent()
+            window?.makeFirstResponder(minuteField)
+            if let ed = minuteField.currentEditor() {
+                ed.selectedRange = NSRange(location: minuteField.stringValue.count, length: 0)
+            }
+            return
+        }
+
+        // Normal digit typing (no silent clamping of e.g. 25 -> 23!)
+        let digits = raw.filter { $0.isNumber }
+        if field === hourField {
+            let capped = String(digits.prefix(2))
+            if field.stringValue != capped {
+                field.stringValue = capped
+            }
+            let grewToTwo = capped.count == 2 && prevHourLength < 2
+            prevHourLength = capped.count
+            emitCurrent()
+            if grewToTwo {
+                window?.makeFirstResponder(minuteField)
+                if let ed = minuteField.currentEditor() {
+                    ed.selectedRange = NSRange(location: 0, length: minuteField.stringValue.count)
+                }
+            }
+        } else if field === minuteField {
+            let capped = String(digits.prefix(2))
+            if field.stringValue != capped {
+                field.stringValue = capped
+            }
+            emitCurrent()
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if control === minuteField && commandSelector == #selector(NSResponder.deleteBackward(_:)) {
+            if minuteField.stringValue.isEmpty || (textView.selectedRange.location == 0 && textView.selectedRange.length == 0) {
+                window?.makeFirstResponder(hourField)
+                if let ed = hourField.currentEditor() {
+                    ed.selectedRange = NSRange(location: hourField.stringValue.count, length: 0)
+                }
+                return minuteField.stringValue.isEmpty
+            }
+        }
+        if control === hourField && commandSelector == #selector(NSResponder.moveRight(_:)) {
+            let sel = textView.selectedRange
+            if sel.length == 0 && sel.location == hourField.stringValue.count {
+                window?.makeFirstResponder(minuteField)
+                if let ed = minuteField.currentEditor() {
+                    ed.selectedRange = NSRange(location: 0, length: 0)
+                }
+                return true
+            }
+        }
+        if control === minuteField && commandSelector == #selector(NSResponder.moveLeft(_:)) {
+            let sel = textView.selectedRange
+            if sel.length == 0 && sel.location == 0 {
+                window?.makeFirstResponder(hourField)
+                if let ed = hourField.currentEditor() {
+                    ed.selectedRange = NSRange(location: hourField.stringValue.count, length: 0)
+                }
+                return true
+            }
+        }
+        return false
+    }
+}
+
+struct HomePassFieldErrors: Equatable {
+    var departureTime: String? = nil
+    var returnTime: String? = nil
+    var dateRange: String? = nil
+    var place: String? = nil
+    var purpose: String? = nil
+    var passRule: String? = nil
+
+    var all: [String] {
+        [departureTime, returnTime, dateRange, place, purpose, passRule].compactMap { $0 }
+    }
+
+    var isEmpty: Bool { all.isEmpty }
+}
+
+func validateHomePassByField(
+    passType: String,
+    holidaySubtype: String,
+    departureDate: Date,
+    departureTime: String,
+    returnDate: Date,
+    returnTime: String,
+    place: String,
+    purpose: String,
+    now: Date = Date()
+) -> HomePassFieldErrors {
+    var fe = HomePassFieldErrors()
+    let cal = makeISTCalendar()
+
+    if place.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        fe.place = "Destination is required."
+    }
+    if purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        fe.purpose = "Purpose is required."
+    }
+    let cleanDep = departureTime.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanRet = returnTime.trimmingCharacters(in: .whitespacesAndNewlines)
+    let depHM = parseTimeHM(cleanDep)
+    let retHM = parseTimeHM(cleanRet)
+
+    if cleanDep.isEmpty {
+        fe.departureTime = "Enter departure time manually (HH:MM)."
+    } else if depHM == nil {
+        fe.departureTime = "Use valid 24-hour time (00:00–23:59)."
+    }
+    if cleanRet.isEmpty {
+        fe.returnTime = "Return time is required (HH:MM)."
+    } else if retHM == nil {
+        fe.returnTime = "Use valid 24-hour time (00:00–23:59)."
+    }
+
+    guard let dHM = depHM, let rHM = retHM,
+          let depDT = combineDateAndTime(date: departureDate, hm: dHM),
+          let retDT = combineDateAndTime(date: passType == "Evening Out Pass" ? departureDate : returnDate, hm: rHM)
+    else { return fe }
+
+    if retDT <= depDT {
+        fe.dateRange = "Return must be after departure."
+    }
+
+    let depMinutes = dHM.0 * 60 + dHM.1
+    let retMinutes = rHM.0 * 60 + rHM.1
+    let advanceHours = depDT.timeIntervalSince(now) / 3600.0
+
+    switch passType {
+    case "Evening Out Pass":
+        if formatDateString(departureDate) != formatDateString(returnDate) {
+            fe.dateRange = "Evening Out Pass must be on the same day."
+        }
+        if depMinutes < (15 * 60 + 40) || depMinutes > (21 * 60 + 30) {
+            fe.departureTime = "Departure must be 15:40–21:30."
+        }
+        if retMinutes < (15 * 60 + 40) || retMinutes > (21 * 60 + 30) {
+            fe.returnTime = "Return must be 15:40–21:30."
+        }
+        if advanceHours < 4.0 {
+            fe.passRule = "Requires at least 4 hours advance notice."
+        }
+    case "Working Day Pass":
+        if advanceHours < 12.0 {
+            fe.passRule = "Requires at least 12 hours advance notice."
+        }
+    case "Weekend Pass":
+        let wd = cal.component(.weekday, from: departureDate)
+        if wd == 6 && depMinutes < (15 * 60 + 40) {
+            fe.departureTime = "Friday departure must be 15:40 or later."
+        } else if wd != 6 && wd != 7 && wd != 1 {
+            fe.dateRange = "Depart Fri (15:40+), Sat, or Sun."
+        }
+        let daysUntilMonday = (wd == 6 ? 3 : (wd == 7 ? 2 : (wd == 1 ? 1 : (9 - wd) % 7)))
+        if let mondayDate = cal.date(byAdding: .day, value: daysUntilMonday, to: departureDate),
+           let monCutoff = combineDateAndTime(date: mondayDate, hm: (8, 0)),
+           retDT >= monCutoff {
+            fe.returnTime = "Return must be before Monday 08:00."
+        }
+        if advanceHours < 12.0 {
+            fe.passRule = "Requires at least 12 hours advance notice."
+        }
+    case "Holiday Pass":
+        if !gpHolidaySubtypes.contains(holidaySubtype) {
+            fe.passRule = "Choose a valid Holiday Pass sub-type."
+        }
+        if advanceHours < 12.0 {
+            fe.passRule = "Requires at least 12 hours advance notice."
+        }
+        if advanceHours > 7.0 * 24.0 {
+            fe.passRule = "Cannot be requested more than 7 days ahead."
+        }
+    default:
+        fe.passRule = "Unsupported pass type."
+    }
+    return fe
+}
+
+func humanWeekendSource(_ w: WeekendSnapshot) -> String {
+    if let d = w.source_display, !d.isEmpty { return d }
+    let raw = w.source.trimmingCharacters(in: .whitespacesAndNewlines)
+    if raw.hasPrefix("portal (") && raw.hasSuffix(")") {
+        return "Detected on portal · \(raw.dropFirst(8).dropLast())"
+    }
+    switch raw {
+    case "manual_cli": return "Set manually"
+    case "manual_app": return "Set in app"
+    case "user_dialog": return "Confirmed in planner"
+    case "portal_detected": return "Detected on portal"
+    case "home_pass_submitted": return "Home pass submitted"
+    case "reconciled": return "Re-evaluated from portal"
+    case "not decided", "": return "Not decided yet"
+    default: return raw.replacingOccurrences(of: "_", with: " ").capitalized
     }
 }
 
@@ -667,6 +1135,9 @@ struct WeekendSnapshot: Codable {
     let monday_display: String
     let decision: String
     let source: String
+    var source_display: String? = nil
+    var has_active_home_pass: Bool? = nil
+    var needs_home_pass: Bool? = nil
 }
 
 struct PlannedGymSnapshot: Codable {
@@ -779,7 +1250,10 @@ extension DashboardSnapshot {
                 friday_display: "Fri, 1 Jan",
                 monday_display: "Mon, 4 Jan",
                 decision: "going_home",
-                source: "portal (Working Day Pass)"
+                source: "portal (Working Day Pass)",
+                source_display: "Detected on portal · Working Day Pass",
+                has_active_home_pass: true,
+                needs_home_pass: false
             ),
             next_planned: PlannedGymSnapshot(
                 date: "2026-12-29",

@@ -104,7 +104,6 @@ struct GymConfirmationView: View {
         }
         .padding(22)
         .frame(width: 472)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
     }
 
     @ViewBuilder
@@ -122,8 +121,8 @@ struct GymConfirmationView: View {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.shield")
                     .font(.system(size: 11))
-                    .foregroundStyle(TransitPalette.statusApproved)
-                Text("Dry-run verified on portal. No request was submitted.")
+                    .foregroundStyle(TransitPalette.statusDryRun)
+                Text("Dry run verified — no request was submitted.")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.primary)
             }
@@ -199,14 +198,28 @@ struct GymConfirmationView: View {
     }
 }
 
-// MARK: - 2. Weekend Planner (Two Expressive Chromatic Glass Tickets)
+// MARK: - 2. Weekend Planner (Two Expressive Chromatic Glass Tickets + Save Confirmation)
+
+enum WeekendPlannerPhase: Equatable {
+    case choosing
+    case savedGoingHome
+    case savedStaying
+}
+
+final class WeekendPlannerModel: ObservableObject {
+    @Published var phase: WeekendPlannerPhase
+    init(phase: WeekendPlannerPhase = .choosing) { self.phase = phase }
+}
 
 struct WeekendPlanningView: View {
     let fridayDate: Date
     let dryRun: Bool
     var referenceNow: Date = Date()
+    var onPersistDecision: ((String) -> Void)? = nil
+    var forcedPhase: WeekendPlannerPhase? = nil
     let onDecision: (String) -> Void
 
+    @StateObject private var model = WeekendPlannerModel()
     @StateObject private var hoverHome = HoverTracker()
     @StateObject private var hoverStay = HoverTracker()
     @Environment(\.colorScheme) private var colorScheme
@@ -214,6 +227,14 @@ struct WeekendPlanningView: View {
 
     private var mondayDate: Date {
         makeISTCalendar().date(byAdding: .day, value: 3, to: fridayDate) ?? fridayDate
+    }
+
+    private var activePhase: WeekendPlannerPhase {
+        forcedPhase ?? model.phase
+    }
+
+    private var weekendRange: String {
+        "\(formatShortDate(fridayDate)) – \(formatShortDate(mondayDate))"
     }
 
     var body: some View {
@@ -227,7 +248,7 @@ struct WeekendPlanningView: View {
                     if dryRun {
                         Text("Dry run")
                             .font(TransitType.label(10.5, weight: .semibold))
-                            .foregroundStyle(TransitPalette.statusPending)
+                            .foregroundStyle(TransitPalette.statusDryRun)
                     }
                 }
                 Text("\(makeDateFormatter("d MMM").string(from: fridayDate)) – \(makeDateFormatter("d MMM").string(from: mondayDate))")
@@ -238,15 +259,32 @@ struct WeekendPlanningView: View {
                     .foregroundStyle(.secondary)
             }
 
+            switch activePhase {
+            case .choosing:
+                choosingBody
+            case .savedGoingHome:
+                savedGoingHomeBody
+            case .savedStaying:
+                savedStayingBody
+            }
+        }
+        .padding(22)
+        .frame(width: 472)
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: activePhase)
+    }
+
+    private var choosingBody: some View {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 weekendTicketChoice(
                     category: .home,
                     title: "Going\nhome",
-                    detail: "Opens home ticket builder",
+                    detail: "Saves plan · build pass now or later",
                     icon: "house",
                     hovered: hoverHome.isHovered
                 ) {
-                    onDecision("going_home")
+                    onPersistDecision?("going_home")
+                    model.phase = .savedGoingHome
                 }
                 .onHover { hoverHome.isHovered = $0 }
 
@@ -257,7 +295,8 @@ struct WeekendPlanningView: View {
                     icon: "figure.run",
                     hovered: hoverStay.isHovered
                 ) {
-                    onDecision("staying")
+                    onPersistDecision?("staying")
+                    model.phase = .savedStaying
                 }
                 .onHover { hoverStay.isHovered = $0 }
             }
@@ -270,9 +309,83 @@ struct WeekendPlanningView: View {
                 .keyboardShortcut(.cancelAction)
             }
         }
-        .padding(22)
-        .frame(width: 472)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
+    }
+
+    private var savedGoingHomeBody: some View {
+        let tint = TicketCategory.home.glassTint(for: colorScheme)
+        let ink = TicketCategory.home.ink(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Going home saved")
+                        .font(TransitType.display(21, weight: .semibold))
+                        .tracking(-0.5)
+                }
+                .foregroundStyle(ink)
+                Text("Decision persisted for \(weekendRange). Conditional Friday gym is suppressed for this weekend.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ink.opacity(0.84))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("No home pass has been created yet. Cancelling the pass builder will not change this decision.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ink.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .chromaticGlass(in: shape, tint: tint, tintOpacity: 0.30)
+
+            HStack(spacing: 18) {
+                TransitTextButton(title: "Apply later", systemImage: "clock", tint: .secondary) {
+                    onDecision("going_home_later")
+                }
+                .keyboardShortcut(.cancelAction)
+                Spacer()
+                TransitTextButton(title: "Build pass", systemImage: "arrow.up.right", tint: ink, weight: .semibold) {
+                    onDecision("going_home_build")
+                }
+            }
+        }
+    }
+
+    private var savedStayingBody: some View {
+        let tint = TicketCategory.gym.glassTint(for: colorScheme)
+        let ink = TicketCategory.gym.ink(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Staying in hostel saved")
+                        .font(TransitType.display(21, weight: .semibold))
+                        .tracking(-0.5)
+                }
+                .foregroundStyle(ink)
+                Text("Decision persisted for \(weekendRange). Friday gym will be offered for \(formatShortDate(fridayDate)) if no overlapping pass exists.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ink.opacity(0.84))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("You can change or reset this decision anytime in Weekend or Settings.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ink.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .chromaticGlass(in: shape, tint: tint, tintOpacity: 0.30)
+
+            HStack {
+                Spacer()
+                TransitTextButton(title: "Done", tint: ink, weight: .semibold) {
+                    onDecision("staying")
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
     }
 
     private func weekendTicketChoice(
@@ -312,6 +425,7 @@ struct WeekendPlanningView: View {
                     .font(TransitType.label(10.5, weight: .medium))
                     .foregroundStyle(ink.opacity(0.78))
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
             .frame(maxWidth: .infinity, minHeight: 164, alignment: .topLeading)
@@ -336,6 +450,7 @@ final class HomeFormViewModel: ObservableObject {
     @Published var purpose: String
     @Published var errors: [String] = []
     @Published var pendingConfirmation: HomePassSubmission? = nil
+    @Published var showErrorsInitially: Bool = false
     let dryRun: Bool
 
     init(
@@ -347,7 +462,8 @@ final class HomeFormViewModel: ObservableObject {
         returnTime: String = "08:00",
         place: String = "Home",
         purpose: String = "Going home",
-        dryRun: Bool = true
+        dryRun: Bool = true,
+        showErrorsInitially: Bool = false
     ) {
         self.passType = passType
         self.holidaySubtype = holidaySubtype
@@ -358,12 +474,30 @@ final class HomeFormViewModel: ObservableObject {
         self.place = place
         self.purpose = purpose
         self.dryRun = dryRun
+        self.showErrorsInitially = showErrorsInitially
     }
 
     func syncEveningDate() {
         if passType == "Evening Out Pass" {
             returnDate = departureDate
         }
+    }
+
+    var fieldErrors: HomePassFieldErrors {
+        validateHomePassByField(
+            passType: passType,
+            holidaySubtype: holidaySubtype,
+            departureDate: departureDate,
+            departureTime: departureTime,
+            returnDate: returnDate,
+            returnTime: returnTime,
+            place: place,
+            purpose: purpose
+        )
+    }
+
+    var isValid: Bool {
+        fieldErrors.isEmpty
     }
 
     var liveTicket: TransitTicket {
@@ -380,18 +514,9 @@ final class HomeFormViewModel: ObservableObject {
     }
 
     func buildValidatedPayload() -> HomePassSubmission? {
-        let errs = validateHomePass(
-            passType: passType,
-            holidaySubtype: holidaySubtype,
-            departureDate: departureDate,
-            departureTime: departureTime,
-            returnDate: returnDate,
-            returnTime: returnTime,
-            place: place,
-            purpose: purpose
-        )
-        errors = errs
-        guard errs.isEmpty,
+        let fe = fieldErrors
+        errors = fe.all
+        guard fe.isEmpty,
               let dHM = parseTimeHM(departureTime),
               let rHM = parseTimeHM(returnTime)
         else { return nil }
@@ -435,7 +560,16 @@ struct HomePassFormView: View {
     }
 
     private var builderBody: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let fe = vm.fieldErrors
+        let depBlank = vm.departureTime.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showDepErr = (vm.showErrorsInitially || !depBlank) ? fe.departureTime : nil
+        let showRetErr = fe.returnTime
+        let showDateErr = fe.dateRange
+        let showPlaceErr = (vm.showErrorsInitially || !vm.place.isEmpty) ? fe.place : nil
+        let showPurposeErr = (vm.showErrorsInitially || !vm.purpose.isEmpty) ? fe.purpose : nil
+        let showRuleErr = (vm.showErrorsInitially || (!depBlank && fe.departureTime == nil && fe.returnTime == nil)) ? fe.passRule : nil
+
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Build a pass")
                     .font(TransitType.display(23, weight: .semibold))
@@ -444,13 +578,13 @@ struct HomePassFormView: View {
                 if vm.dryRun {
                     Text("Dry run mode")
                         .font(TransitType.label(10.5, weight: .semibold))
-                        .foregroundStyle(TransitPalette.statusPending)
+                        .foregroundStyle(TransitPalette.statusDryRun)
                 }
             }
 
             HStack(alignment: .top, spacing: 22) {
-                // LEFT: Clean minimal native controls (no boxy card nesting)
-                VStack(alignment: .leading, spacing: 12) {
+                // LEFT: Clean calendar date pickers + connected journey + 24h HH:MM fields
+                VStack(alignment: .leading, spacing: 10) {
                     inputLine("Pass type") {
                         Picker("", selection: $vm.passType) {
                             ForEach(gpPassTypes, id: \.self) { Text($0).tag($0) }
@@ -480,58 +614,100 @@ struct HomePassFormView: View {
 
                     Divider().opacity(0.45)
 
-                    inputLine("Departure (IST)") {
-                        HStack(spacing: 8) {
-                            DatePicker("", selection: $vm.departureDate, displayedComponents: .date)
-                                .labelsHidden()
-                                .onChange(of: vm.departureDate) { _, _ in vm.syncEveningDate() }
-                            TextField("HH:MM", text: $vm.departureTime)
-                                .textFieldStyle(.plain)
-                                .font(TransitType.timeNumeral(13, weight: .regular))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .frame(width: 78)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    // Connected Departure -> Return journey block
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(spacing: 3) {
+                                Circle()
+                                    .strokeBorder(Color.primary.opacity(0.55), lineWidth: 1.5)
+                                    .frame(width: 7, height: 7)
+                                    .padding(.top, 23)
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.18))
+                                    .frame(width: 1, height: 32)
+                                Circle()
+                                    .fill(Color.primary.opacity(0.75))
+                                    .frame(width: 7, height: 7)
+                            }
+                            .frame(width: 10)
+
+                            VStack(alignment: .leading, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Departure · IST")
+                                        .font(TransitType.label(10, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    HStack(spacing: 8) {
+                                        CompactCalendarDateField(date: $vm.departureDate) { _ in
+                                            vm.syncEveningDate()
+                                        }
+                                        TimeEntryField(
+                                            text: $vm.departureTime,
+                                            isInvalid: showDepErr != nil,
+                                            width: 78
+                                        )
+                                    }
+                                    if let err = showDepErr {
+                                        fieldErrorLabel(err)
+                                    }
+                                }
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(vm.passType == "Evening Out Pass" ? "Return · same day" : "Return · IST")
+                                        .font(TransitType.label(10, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    HStack(spacing: 8) {
+                                        CompactCalendarDateField(
+                                            date: $vm.returnDate,
+                                            disabled: vm.passType == "Evening Out Pass"
+                                        )
+                                        TimeEntryField(
+                                            text: $vm.returnTime,
+                                            isInvalid: showRetErr != nil,
+                                            width: 78
+                                        )
+                                    }
+                                    if let err = showRetErr ?? showDateErr {
+                                        fieldErrorLabel(err)
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    inputLine("Return (IST)") {
-                        HStack(spacing: 8) {
-                            DatePicker("", selection: $vm.returnDate, displayedComponents: .date)
-                                .labelsHidden()
-                                .disabled(vm.passType == "Evening Out Pass")
-                            TextField("HH:MM", text: $vm.returnTime)
-                                .textFieldStyle(.plain)
-                                .font(TransitType.timeNumeral(13, weight: .regular))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .frame(width: 78)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                    }
+                    Divider().opacity(0.45)
 
                     inputLine("Destination") {
                         TextField("Home", text: $vm.place)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5))
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 5.5)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(showPlaceErr != nil ? TransitPalette.statusAlert.opacity(0.6) : Color.primary.opacity(0.10), lineWidth: 0.75)
+                            )
+                        if let err = showPlaceErr { fieldErrorLabel(err) }
                     }
 
                     inputLine("Purpose") {
                         TextField("Going home", text: $vm.purpose)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5))
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 5.5)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(showPurposeErr != nil ? TransitPalette.statusAlert.opacity(0.6) : Color.primary.opacity(0.10), lineWidth: 0.75)
+                            )
+                        if let err = showPurposeErr { fieldErrorLabel(err) }
                     }
                 }
                 .frame(width: 248)
 
-                // RIGHT: Live Chromatic Glass Ticket with integrated Review stub
-                VStack(alignment: .leading, spacing: 8) {
+                // RIGHT: Live Chromatic Glass Ticket with persistent Review stub (disabled until valid!)
+                VStack(alignment: .leading, spacing: 9) {
                     Text("Live ticket preview")
                         .font(TransitType.label(10.5, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -541,6 +717,8 @@ struct HomePassFormView: View {
                         stubTitle: "Review",
                         stubAction: "Next",
                         isDryRun: vm.dryRun,
+                        stubEnabled: vm.isValid,
+                        disabledStubLabel: depBlank ? "Add time" : "Fix fields",
                         onConfirm: {
                             if let payload = vm.buildValidatedPayload() {
                                 vm.pendingConfirmation = payload
@@ -548,20 +726,16 @@ struct HomePassFormView: View {
                         }
                     )
 
-                    Text("Enter departure time manually. Preview never implies approval.")
-                        .font(.system(size: 10))
+                    Text(depBlank
+                         ? "Enter departure time manually (e.g. 1540 → 15:40). Preview never implies approval."
+                         : "Preview updates live and never implies approval.")
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if !vm.errors.isEmpty {
-                        VStack(alignment: .leading, spacing: 2.5) {
-                            ForEach(vm.errors, id: \.self) { err in
-                                Text("• \(err)")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(TransitPalette.statusAlert)
-                            }
-                        }
-                        .padding(.top, 4)
+                    if let ruleErr = showRuleErr {
+                        fieldErrorLabel(ruleErr)
+                            .padding(.top, 2)
                     }
                 }
                 .frame(width: 416)
@@ -571,14 +745,24 @@ struct HomePassFormView: View {
                 TransitTextButton(title: "Cancel", tint: .secondary, action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Text("24-hour Asia/Kolkata")
-                    .font(.system(size: 10.5))
+                Text("24-hour Asia/Kolkata · ⌘A/C/V/X/Z supported")
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
         }
         .padding(22)
         .frame(width: 730)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
+    }
+
+    private func fieldErrorLabel(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 9.5))
+            Text(text)
+                .font(.system(size: 10.5))
+        }
+        .foregroundStyle(TransitPalette.statusAlert)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func inputLine<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
@@ -653,7 +837,6 @@ struct SubmissionConfirmView: View {
         }
         .padding(22)
         .frame(width: 472)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
     }
 }
 
@@ -668,6 +851,7 @@ struct FeedbackView: View {
 
     private var tint: Color {
         switch kind {
+        case "dry_run": return TransitPalette.dryRunGlassLight
         case "success": return TransitPalette.gymGlassLight
         case "error": return TransitPalette.homeGlassLight
         case "warning": return Color(red: 0.96, green: 0.82, blue: 0.54)
@@ -677,6 +861,7 @@ struct FeedbackView: View {
 
     private var icon: String {
         switch kind {
+        case "dry_run": return "checkmark.shield"
         case "success": return "checkmark.circle"
         case "error": return "xmark.circle"
         case "warning": return "exclamationmark.triangle"
@@ -684,24 +869,39 @@ struct FeedbackView: View {
         }
     }
 
+    private var eyebrow: String {
+        switch kind {
+        case "dry_run": return "Dry run — nothing was submitted"
+        case "success": return "Live submission acknowledged"
+        case "warning": return "Manual review required"
+        case "error": return "Not submitted"
+        default: return "Notice"
+        }
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 20, weight: .light))
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.system(size: 16, weight: .regular))
+                    Text(eyebrow)
+                        .font(TransitType.label(10.5, weight: .semibold))
+                        .opacity(0.75)
+                }
                 Text(title)
-                    .font(TransitType.display(20, weight: .semibold))
+                    .font(TransitType.display(21, weight: .semibold))
                     .tracking(-0.5)
                 Text(message)
                     .font(.system(size: 12))
-                    .opacity(0.84)
+                    .opacity(0.86)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.92) : Color(red: 0.14, green: 0.14, blue: 0.16))
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .chromaticGlass(in: shape, tint: tint, tintOpacity: colorScheme == .dark ? 0.22 : 0.34)
+            .chromaticGlass(in: shape, tint: tint, tintOpacity: colorScheme == .dark ? 0.24 : 0.34)
 
             HStack {
                 Spacer()
@@ -710,8 +910,7 @@ struct FeedbackView: View {
             }
         }
         .padding(18)
-        .frame(width: 390)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
+        .frame(width: 400)
     }
 }
 
@@ -760,7 +959,6 @@ struct AuthExpiredView: View {
         }
         .padding(18)
         .frame(width: 390)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
     }
 }
 
@@ -899,7 +1097,6 @@ struct PassesAndLogsView: View {
         }
         .padding(22)
         .frame(width: 500)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
     }
 
     private func emptyWallet(_ message: String) -> some View {
@@ -930,17 +1127,23 @@ final class SettingsViewModel: ObservableObject {
 struct SettingsView: View {
     @StateObject private var vm: SettingsViewModel
     let snapshot: DashboardSnapshot
+    var onChangeWeekend: (() -> Void)? = nil
+    var onResetWeekend: (() -> Void)? = nil
     let onSave: (GatepassSettingsDTO, @escaping (Result<GatepassSettingsDTO, BridgeError>) -> Void) -> Void
     let onClose: () -> Void
 
     init(
         draft: GatepassSettingsDTO,
         snapshot: DashboardSnapshot,
+        onChangeWeekend: (() -> Void)? = nil,
+        onResetWeekend: (() -> Void)? = nil,
         onSave: @escaping (GatepassSettingsDTO, @escaping (Result<GatepassSettingsDTO, BridgeError>) -> Void) -> Void,
         onClose: @escaping () -> Void
     ) {
         self._vm = StateObject(wrappedValue: SettingsViewModel(draft: draft))
         self.snapshot = snapshot
+        self.onChangeWeekend = onChangeWeekend
+        self.onResetWeekend = onResetWeekend
         self.onSave = onSave
         self.onClose = onClose
     }
@@ -955,7 +1158,7 @@ struct SettingsView: View {
                 Spacer()
                 Text(snapshot.automation.scheduler_mode == "live" ? "Live execution" : "Dry-run mode")
                     .font(TransitType.label(11, weight: .semibold))
-                    .foregroundStyle(snapshot.automation.scheduler_mode == "live" ? TransitPalette.statusAlert : TransitPalette.statusPending)
+                    .foregroundStyle(snapshot.automation.scheduler_mode == "live" ? TransitPalette.statusAlert : TransitPalette.statusDryRun)
             }
 
             // Explicit status summary: scheduler vs paused vs mode vs auth freshness
@@ -964,7 +1167,23 @@ struct SettingsView: View {
                 statusRow("Last sync", "\(relativeSyncString(from: snapshot.sync.synced_at)) · \(snapshot.sync.record_count) records", snapshot.sync.stale ? TransitPalette.statusPending : TransitPalette.statusMuted)
                 statusRow("Scheduler", snapshot.automation.scheduler_loaded ? "Running (every 15 min)" : "Stopped (LaunchAgent unloaded)", snapshot.automation.scheduler_loaded ? TransitPalette.statusApproved : TransitPalette.statusMuted)
                 statusRow("Prompts", vm.draft.automation_paused ? "Paused" : "Enabled", vm.draft.automation_paused ? TransitPalette.statusPending : TransitPalette.statusApproved)
-                statusRow("Weekend decision", "\(weekendLabel(snapshot.weekend.decision)) · \(snapshot.weekend.source)", TransitPalette.statusMuted)
+                HStack {
+                    Text("Weekend")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .leading)
+                    Circle().fill(snapshot.weekend.needs_home_pass == true ? TransitPalette.statusPending : TransitPalette.statusMuted).frame(width: 5.5, height: 5.5)
+                    Text(weekendSummaryLine(snapshot.weekend))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer()
+                    if let onChangeWeekend {
+                        TransitTextButton(title: "Change", tint: .secondary, action: onChangeWeekend)
+                    }
+                    if let onResetWeekend, snapshot.weekend.decision != "unknown", snapshot.weekend.has_active_home_pass != true {
+                        TransitTextButton(title: "Reset", tint: .secondary, action: onResetWeekend)
+                    }
+                }
             }
 
             Divider().opacity(0.45)
@@ -972,8 +1191,8 @@ struct SettingsView: View {
             // Gym schedule
             sectionBlock("Gym schedule") {
                 HStack(spacing: 10) {
-                    compactField("Depart", $vm.draft.gym_departure_time, width: 66)
-                    compactField("Return", $vm.draft.gym_return_time, width: 66)
+                    timeFieldBlock("Depart", $vm.draft.gym_departure_time)
+                    timeFieldBlock("Return", $vm.draft.gym_return_time)
                     compactField("Destination", $vm.draft.gym_place, width: nil)
                     compactField("Purpose", $vm.draft.gym_purpose, width: 84)
                 }
@@ -1015,13 +1234,11 @@ struct SettingsView: View {
                     .frame(width: 170)
                     HStack(spacing: 6) {
                         Text("At").font(.system(size: 11)).foregroundStyle(.secondary)
-                        TextField("20:00", text: $vm.draft.weekend_prompt_time)
-                            .textFieldStyle(.plain)
-                            .font(TransitType.timeNumeral(12, weight: .regular))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .frame(width: 62)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        TimeEntryField(
+                            text: $vm.draft.weekend_prompt_time,
+                            isInvalid: parseTimeHM(vm.draft.weekend_prompt_time) == nil,
+                            width: 72
+                        )
                     }
                     Stepper("Retry \(vm.draft.retry_interval_minutes)m", value: $vm.draft.retry_interval_minutes, in: 15...240, step: 15)
                         .font(.system(size: 11.5).monospacedDigit())
@@ -1040,20 +1257,18 @@ struct SettingsView: View {
                     .frame(width: 185)
                     HStack(spacing: 5) {
                         Text("Return").font(.system(size: 11)).foregroundStyle(.secondary)
-                        TextField("08:00", text: $vm.draft.default_home_return_time)
-                            .textFieldStyle(.plain)
-                            .font(TransitType.timeNumeral(12, weight: .regular))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .frame(width: 62)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        TimeEntryField(
+                            text: $vm.draft.default_home_return_time,
+                            isInvalid: parseTimeHM(vm.draft.default_home_return_time) == nil,
+                            width: 72
+                        )
                     }
                     TextField("Home", text: $vm.draft.default_home_place)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
             }
 
@@ -1100,8 +1315,7 @@ struct SettingsView: View {
             }
         }
         .padding(22)
-        .frame(width: 500)
-        .background(WindowBackdrop(material: .popover, blendingMode: .behindWindow))
+        .frame(width: 520)
     }
 
     private func statusRow(_ label: String, _ value: String, _ dotColor: Color) -> some View {
@@ -1127,24 +1341,41 @@ struct SettingsView: View {
         }
     }
 
+    private func timeFieldBlock(_ label: String, _ text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
+            TimeEntryField(
+                text: text,
+                isInvalid: parseTimeHM(text.wrappedValue) == nil,
+                width: 72
+            )
+        }
+    }
+
     private func compactField(_ label: String, _ text: Binding<String>, width: CGFloat?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
             let field = TextField("", text: text)
                 .textFieldStyle(.plain)
-                .font(TransitType.timeNumeral(12, weight: .regular))
+                .font(.system(size: 12))
                 .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             if let width { field.frame(width: width) } else { field }
         }
     }
 
-    private func weekendLabel(_ d: String) -> String {
-        switch d {
-        case "going_home": return "Going home"
-        case "staying": return "Staying in hostel"
-        default: return "Undecided"
+    private func weekendSummaryLine(_ w: WeekendSnapshot) -> String {
+        let range = "\(w.friday_display) – \(w.monday_display)"
+        if w.decision == "going_home" {
+            if w.has_active_home_pass == true {
+                return "Going home · \(range) · pass active"
+            }
+            return "Going home · \(range) · no pass yet"
         }
+        if w.decision == "staying" {
+            return "Staying · \(range) · \(humanWeekendSource(w))"
+        }
+        return "Undecided · \(range)"
     }
 }
