@@ -364,10 +364,16 @@ def evaluate_actions(
                 friday_date=friday_for_plan,
                 detected_home_trip=active_home,
             )
-        elif w_entry.get("decision") in ("staying", "going_home"):
+        elif w_entry.get("decision") == "going_home":
             weekend_action = PlannedAction(
                 kind="none",
-                reason=f"Weekend {fri_key} already decided: {w_entry['decision']}.",
+                reason=f"Weekend {fri_key} decided: going_home (home pass not applied yet).",
+                friday_date=friday_for_plan,
+            )
+        elif w_entry.get("decision") == "staying":
+            weekend_action = PlannedAction(
+                kind="none",
+                reason=f"Weekend {fri_key} already decided: staying.",
                 friday_date=friday_for_plan,
             )
         elif w_entry.get("status") == "needs_review":

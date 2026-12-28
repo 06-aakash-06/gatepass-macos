@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from .config import (
@@ -150,9 +150,9 @@ def _execute_gym_prompt(
 
     if dry_run:
         show_feedback_dialog(
-            "Dry Run Verified",
-            f"Gym outpass for {g_key} was filled and verified on the portal. Nothing was submitted.",
-            kind="info",
+            "Dry run verified",
+            f"Gym outpass for {g_key} was filled and verified on the portal. No request was submitted.",
+            kind="dry_run",
         )
         return
 
@@ -170,7 +170,7 @@ def _execute_gym_prompt(
         store.save(state)
         suffix = " (confirmed on dashboard)" if outcome.reconciled else " (awaiting dashboard sync)"
         notify(f"Gym outpass created for {g_key}{suffix}.")
-        show_feedback_dialog("Outpass Submitted", f"Gym outpass created for {g_key}{suffix}.", kind="success")
+        show_feedback_dialog("Outpass submitted", f"Gym outpass created for {g_key}{suffix}.", kind="success")
     elif outcome.status == "needs_review":
         gym_state[g_key] = {
             "status": "needs_review",
@@ -183,11 +183,11 @@ def _execute_gym_prompt(
         }
         store.save(state)
         notify(f"Gym submission for {g_key} needs manual review on portal.")
-        show_feedback_dialog("Manual Review Needed", outcome.message, kind="warning")
+        show_feedback_dialog("Manual review needed", outcome.message, kind="warning")
     else:
         if outcome.message:
             notify(f"Gym {g_key} aborted: {outcome.message}")
-            show_feedback_dialog("Submission Aborted", outcome.message, kind="error")
+            show_feedback_dialog("Not submitted", outcome.message, kind="error")
 
 
 def _execute_home_form(
@@ -210,12 +210,23 @@ def _execute_home_form(
         if from_weekend_flow and not dry_run:
             fri_key = friday.isoformat()
             w_state = state.setdefault("weekend", {})
-            w_state[fri_key] = record_deferral(
-                w_state.get(fri_key, {}),
-                now,
-                reason="home_form_cancelled",
-                defer_minutes=cfg.retry_interval_minutes,
-            )
+            existing = dict(w_state.get(fri_key, {}))
+            if existing.get("decision") == "going_home":
+                # Preserve the saved Going Home decision even when the builder is cancelled.
+                existing["apply_later"] = True
+                existing["home_pass_reminder_after"] = _iso(
+                    now + timedelta(minutes=cfg.retry_interval_minutes)
+                )
+                existing["last_action"] = "home_form_cancelled"
+                existing["timestamp"] = _iso(now)
+                w_state[fri_key] = existing
+            else:
+                w_state[fri_key] = record_deferral(
+                    existing,
+                    now,
+                    reason="home_form_cancelled",
+                    defer_minutes=cfg.retry_interval_minutes,
+                )
             store.save(state)
         return False
 
@@ -330,9 +341,25 @@ def _execute_weekend_flow(
         print(f"Weekend {fri_key}: Staying in Hostel.")
         return "staying"
 
-    if choice == "going_home":
-        print(f"Weekend {fri_key}: Going Home selected — opening native form.")
-        ok = _execute_home_form(
+    if choice in ("going_home", "going_home_build", "going_home_later"):
+        if not dry_run:
+            saved = {
+                "decision": "going_home",
+                "status": "decided",
+                "source": "user_dialog",
+                "timestamp": _iso(now),
+                "last_prompt_at": _iso(now),
+            }
+            if choice == "going_home_later":
+                saved["apply_later"] = True
+                saved["last_action"] = "apply_later"
+            w_state[fri_key] = saved
+            store.save(state)
+        if choice == "going_home_later":
+            print(f"Weekend {fri_key}: Going Home saved (apply later).")
+            return "going_home"
+        print(f"Weekend {fri_key}: Going Home saved — opening native form.")
+        _execute_home_form(
             friday,
             client,
             store,
@@ -340,7 +367,7 @@ def _execute_weekend_flow(
             dry_run=dry_run,
             from_weekend_flow=True,
         )
-        return "going_home" if ok else "later"
+        return "going_home"
 
     if not dry_run:
         cfg = load_settings()
@@ -816,10 +843,41 @@ def main(argv: Optional[list[str]] = None) -> int:
                 friday = upcoming_friday_for(_now_ist().date())
                 choice = prompt_weekend_planning(friday, dry_run=dry_run)
                 print(f"Weekend dialog returned: {choice}")
-                if choice == "going_home":
-                    store = StateStore()
-                    state = store.load()
-                    _execute_home_form(friday, None, store, state, dry_run=dry_run)
+                store = StateStore()
+                state = store.load()
+                fri_key = friday.isoformat()
+                now = _now_ist()
+                if choice in ("going_home", "going_home_build", "going_home_later"):
+                    if not dry_run:
+                        entry = {
+                            "decision": "going_home",
+                            "status": "decided",
+                            "source": "user_dialog",
+                            "timestamp": _iso(now),
+                            "last_prompt_at": _iso(now),
+                        }
+                        if choice == "going_home_later":
+                            entry["apply_later"] = True
+                        state.setdefault("weekend", {})[fri_key] = entry
+                        store.save(state)
+                    if choice in ("going_home", "going_home_build"):
+                        _execute_home_form(
+                            friday,
+                            None,
+                            store,
+                            state,
+                            dry_run=dry_run,
+                            from_weekend_flow=True,
+                        )
+                elif choice == "staying" and not dry_run:
+                    state.setdefault("weekend", {})[fri_key] = {
+                        "decision": "staying",
+                        "status": "decided",
+                        "source": "user_dialog",
+                        "timestamp": _iso(now),
+                        "last_prompt_at": _iso(now),
+                    }
+                    store.save(state)
                 return 0
 
             if args.home_form:

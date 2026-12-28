@@ -146,6 +146,23 @@ def read_recent_logs(max_lines: int = 40) -> list[dict[str, str]]:
     return entries[-max_lines:]
 
 
+def format_weekend_source(source: str) -> str:
+    """Map internal weekend source codes to concise, human-readable wording."""
+    raw = (source or "").strip()
+    if raw.startswith("portal ("):
+        return f"Detected on portal · {raw[8:-1]}" if raw.endswith(")") else "Detected on portal"
+    mapping = {
+        "manual_cli": "Set manually",
+        "manual_app": "Set in app",
+        "user_dialog": "Confirmed in planner",
+        "portal_detected": "Detected on portal",
+        "home_pass_submitted": "Home pass submitted",
+        "reconciled": "Re-evaluated from portal",
+        "not decided": "Not decided yet",
+    }
+    return mapping.get(raw, raw.replace("_", " ").capitalize() if raw else "Not decided yet")
+
+
 def _compute_next_planned_gym(
     now: datetime,
     state: dict[str, Any],
@@ -261,9 +278,12 @@ def build_dashboard_snapshot(
     if active_home is not None:
         weekend_decision = "going_home"
         weekend_source = f"portal ({active_home.pass_type})"
+        has_active_home_pass = True
     else:
         weekend_decision = w_entry.get("decision") or "unknown"
         weekend_source = w_entry.get("source") or "not decided"
+        has_active_home_pass = False
+    needs_home_pass = weekend_decision == "going_home" and not has_active_home_pass
 
     # Auth status reflects actual file existence + last verified sync result (never fabricated)
     auth_file_exists = auth_path.exists()
@@ -317,6 +337,9 @@ def build_dashboard_snapshot(
             "monday_display": (fri + timedelta(days=3)).strftime("%a, %d %b"),
             "decision": weekend_decision,
             "source": weekend_source,
+            "source_display": format_weekend_source(weekend_source),
+            "has_active_home_pass": has_active_home_pass,
+            "needs_home_pass": needs_home_pass,
         },
         "next_planned": next_planned,
         "upcoming_passes": upcoming[:8],

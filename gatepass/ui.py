@@ -140,7 +140,7 @@ def prompt_weekend_planning(friday: date, dry_run: bool) -> str:
             args.append("--dry-run")
         data = _run_native_dialog(args)
         action = (data or {}).get("action", "later")
-        if action in ("going_home", "staying", "later"):
+        if action in ("going_home", "going_home_build", "going_home_later", "staying", "later"):
             return action
         return "later"
 
