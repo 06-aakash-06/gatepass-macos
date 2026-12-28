@@ -2,7 +2,9 @@
 
 > Historical versions **V1.0.0** through **V4.0.0** were imported retrospectively into this repository from preserved local backups using current commit timestamps. No historical dates or intermediate commits were fabricated.
 
-## v5.1.0 — Final Stabilization & Release Freeze (Release Candidate)
+## v5.1.0 — Final Release & Development Freeze
+- **First user-confirmed live submission:** Completed a manually triggered live gym pass submission through Gatepass V5.1. The automatic scheduled reminder workflow remains to be verified during normal day-to-day use. Development is officially frozen after `v5.1.0`.
+- **Menu bar popover positioning & lifecycle:** Fixed Settings two-line weekend status truncation (`d4dbd9f`), balanced Weekend planner card height/wrapping so descriptions are never clipped, and replaced reused `NSHostingController` state with a fresh `NSPopover` + `NSHostingController` per open (`3524dda`) with `maxHeight` bounds, `ScrollView` fallback, and passive downward-only top-edge clamping.
 - **Weekend decision independence:** Selecting `Going Home` persists immediately before opening the pass builder, shows confirmation with **Build pass** and **Apply later** options, suppresses conditional Friday gym, and is never reverted if the builder is cancelled. Selecting `Staying in Hostel` shows an explicit save confirmation explaining Friday gym eligibility. Decisions are scoped per weekend and include human-readable source wording (e.g., `Set manually`, `Confirmed in planner`, `Detected on portal · Working Day Pass`).
 - **Native macOS editing shortcuts:** Installed a standard AppKit main menu (`Application`, `Edit`, `Window`) so `⌘A`, `⌘C`, `⌘V`, `⌘X`, `⌘Z`, `⇧⌘Z`, `Tab`/`⇧Tab`, and arrow navigation work natively via the responder chain across both menu bar windows and standalone `--dialog` windows.
 - **Persistent ticket stub & validation recovery:** Kept the review stub attached and visibly disabled while inputs are missing or invalid, re-enabling it automatically when fields become valid without reopening the builder. Preserved entered values when returning from Review and surfaced field-level errors adjacent to each input.

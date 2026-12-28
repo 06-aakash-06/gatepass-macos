@@ -115,9 +115,20 @@ python3 -m venv .venv
 # Build & ad-hoc sign Gatepass.app
 bash macos/build_app.sh
 
-# Launch the menu bar application
-open Gatepass.app
+# Install to /Applications and launch the menu bar application
+rm -rf /Applications/Gatepass.app
+cp -R Gatepass.app /Applications/Gatepass.app
+codesign --verify --verbose=1 /Applications/Gatepass.app
+open /Applications/Gatepass.app
 ```
+
+### Login Item Fallback (SMAppService Permission Errors)
+
+The **Launch Gatepass at login** toggle in Settings uses Apple's `SMAppService`. If macOS blocks registration with a permission error (common with ad-hoc signed local builds):
+
+1. Open **System Settings → General → Login Items & Extensions**.
+2. Under **Open at Login**, click **+**.
+3. Select `/Applications/Gatepass.app` and confirm.
 
 ### Local Authentication & Dry-Run Verification
 
@@ -153,9 +164,11 @@ No live portal requests are made in unit tests or CI. Desktop-composited WindowS
 
 ## Operational Controls
 
+> **Release status (`v5.1.0`):** Gatepass has completed a user-confirmed **manually triggered live gym pass submission**. The **automatic scheduled reminder** remains to be verified during normal day-to-day use. Development is officially frozen after `v5.1.0`.
+
 ```bash
-# Launch menu bar app from canonical workspace
-open Gatepass.app
+# Launch installed menu bar app
+open /Applications/Gatepass.app
 
 # View or change current weekend decision (e.g. Going Home without creating a pass)
 .venv/bin/python3 outpass.py --set-weekend 2027-01-01 going_home
@@ -169,13 +182,24 @@ open Gatepass.app
 .venv/bin/python3 outpass.py --set-paused true
 .venv/bin/python3 outpass.py --set-paused false
 
-# Check, stop, or start LaunchAgent (ensure --dry-run remains set until live use is authorized)
+# Check, stop, or start LaunchAgent
 .venv/bin/python3 outpass.py --scheduler-status
 .venv/bin/python3 outpass.py --scheduler-stop
 .venv/bin/python3 outpass.py --scheduler-start
 ```
 
-To **disable automation immediately**: run `.venv/bin/python3 outpass.py --scheduler-stop` and `.venv/bin/python3 outpass.py --set-paused true`. Local migration backups remain outside Git at `~/.gatepass-migration-backup-20261228` and version backups inside `backups/` (gitignored).
+### Live-Mode Scheduler Configuration
+
+Dry-run mode (`--dry-run`) is the default and aborts all non-GET Playwright requests. To run the 15-minute LaunchAgent in **live mode**, configure the LaunchAgent plist (`~/Library/LaunchAgents/<label>.plist`) so its `ProgramArguments` invoke `.venv/bin/python3 outpass.py` **without** `--dry-run`, then reload with `outpass.py --scheduler-stop && outpass.py --scheduler-start`. Verify the active mode in the Settings header (`Live execution` vs `Dry-run mode`).
+
+### Emergency Stop
+
+To **disable all automation immediately**:
+```bash
+.venv/bin/python3 outpass.py --scheduler-stop
+.venv/bin/python3 outpass.py --set-paused true
+```
+This unloads the LaunchAgent and pauses prompts without deleting your local history, settings, or portal cache. Local migration backups remain outside Git at `~/.gatepass-migration-backup-20261228` and version backups inside `backups/` (gitignored).
 
 ---
 
